@@ -1,0 +1,87 @@
+# AI Assistance Disclosure
+
+## 1. AI Tools Used
+
+### OpenAI ChatGPT — Primary Technical Guidance
+
+ChatGPT was used throughout the assignment for:
+
+- Assignment requirement analysis and technical planning.
+- Application architecture and database schema design.
+- Double-entry ledger design and balance consistency.
+- Transaction management and concurrency control.
+- Idempotency and durable failure-handling strategies.
+- Implementation guidance and engineering trade-off analysis.
+- Test planning, code review, and troubleshooting.
+- Documentation and submission preparation.
+
+### GitHub Copilot — Implementation Assistance
+
+GitHub Copilot Agent in VS Code was used for implementation assistance, including:
+
+- Go application scaffolding and configuration.
+- PostgreSQL schema and database migrations.
+- Repository, service, and HTTP handler implementation.
+- Unit and integration test development.
+- Debugging and code refinement.
+- CI configuration and documentation.
+
+GitHub Copilot automated pull request review was also used to review the technical approach in PR #226. Its feedback was incorporated into the revised technical design.
+
+## 2. Engineering Ownership
+
+The author directed the development process, provided assignment context, selected the technical approach, controlled repository changes, and executed local verification.
+
+AI assistance was used to support engineering decisions and implementation. The author remains responsible for the submitted solution, its correctness, and the ability to explain its architecture, implementation, and trade-offs.
+
+## 3. Implementation Verification
+
+The authenticated local verification completed successfully on November 28, 2026.
+
+| Verification | Result |
+|---|---|
+| Local verification checks | 15/15 passed |
+| PostgreSQL integration tests | 15/15 passed |
+| Repeated concurrency tests | 10/10 passed |
+| Overall statement coverage | 70.2% |
+| Go build | Passed |
+| Go formatting | Passed |
+| Go vet | Passed |
+| Module checksum verification | Passed |
+| Database migration repeatability | Passed |
+| Live API transfer verification | Passed |
+| Idempotency response replay | Passed |
+| Double-entry ledger verification | Passed |
+| Insufficient-funds handling | Passed |
+| Durable failure replay | Passed |
+| Transaction rollback and retry safety | Passed |
+
+The implementation was verified locally using Go 1.27.4 and PostgreSQL 17.
+
+Remote GitHub Actions, Go 1.24 toolchain compatibility, golangci-lint, and Linux race-detector results remain unverified.
+
+## 4. AI Assistance Records
+
+The prompt-based disclosure alternative is being used to document AI assistance.
+
+| Record | Location | Status |
+|---|---|---|
+| ChatGPT prompts | `ai_disclosure/chatgpt-prompts.md` | Pending |
+| GitHub Copilot prompts | `ai_disclosure/copilot-prompts.md` | Available, with two missing attachment contents |
+| Automated technical approach review | Pull Request #226 | Available |
+
+The available Copilot prompts have been preserved from accessible local session history. Two earlier attachment payloads, identified as `Pasted text #1` in turns 3 and 4, could not be recovered.
+
+The original ChatGPT prompt record has not yet been supplied. Missing records have not been fabricated or represented as complete.
+
+## 5. Security and Privacy
+
+Passwords, access tokens, private credentials, and sensitive local machine information must not be included in the submitted AI assistance records.
+
+Sensitive values are redacted where applicable while preserving substantive technical context.
+
+## 6. Disclosure Status
+
+**AI assistance records remain incomplete pending the original ChatGPT prompts and reconciliation of the two unavailable Copilot attachment contents.**
+
+This document accurately describes the AI tools used, their contributions, and the verified local testing results. It does not claim that unavailable records have been recovered or that unexecuted verification checks have passed.
