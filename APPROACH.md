@@ -1,8 +1,9 @@
-    # Wallet Transfer Service – Technical Approach
+# Wallet Transfer Service - Technical Approach
 
 ## 1. Understanding of the Problem
 
-The objective of this assignment is to build a reliable wallet-to-wallet transfer service that guarantees:
+The objective of this assignment is to build a reliable
+wallet-to-wallet transfer service that guarantees:
 
 - Idempotent request handling.
 - Double-entry ledger recording.
@@ -10,54 +11,164 @@ The objective of this assignment is to build a reliable wallet-to-wallet transfe
 - Safe concurrent transfer execution.
 - Atomic database transactions.
 - Safe transfer state transitions.
+- Exactly-once financial effects at the API level.
 
-The primary focus will be on correctness, consistency, retry safety, and maintainable code rather than feature completeness.
+The primary focus will be on correctness, consistency,
+retry safety, and maintainable code rather than feature
+completeness.
 
 ## 2. Proposed Architecture
 
-I plan to follow a clean layered architecture with the following responsibilities:
+The implementation will follow a clean layered architecture
+with clearly defined responsibilities.
 
 ### Handler Layer
+
 - Handle HTTP requests and responses.
-- Validate incoming request payloads.
-- Map application errors to appropriate HTTP responses.
-- Delegate business operations to the service layer.
+- Parse incoming request payloads.
+- Validate the request structure and idempotency key.
+- Delegate transfer processing to the service layer.
+- Return the HTTP status and response body provided
+  by the service.
+- Avoid implementing business logic in HTTP handlers.
 
 ### Service Layer
+
 - Orchestrate the wallet transfer workflow.
-- Handle idempotency checks.
 - Coordinate database transactions.
-- Enforce business rules and transfer state transitions.
+- Handle idempotency reservation and response replay.
+- Validate business rules for new transfer requests.
+- Enforce transfer state transitions.
+- Coordinate wallet balance updates and ledger recording.
+- Distinguish terminal business failures from retryable
+  infrastructure failures.
 
 ### Repository Layer
-- Handle database interactions.
-- Perform wallet, transfer, and ledger operations.
-- Encapsulate persistence logic.
+
+- Encapsulate database interactions.
+- Perform wallet, transfer, ledger, and idempotency
+  operations.
+- Acquire database row-level locks.
+- Execute persistence operations within the transaction
+  provided by the service layer.
+- Avoid placing business orchestration logic in repositories.
 
 ### Domain Layer
+
 - Define wallet, transfer, and ledger entities.
+- Define monetary value constraints.
 - Maintain business invariants.
 - Define valid transfer state transitions.
+- Represent domain-specific errors and transfer outcomes.
 
 ## 3. Database Design
 
-The proposed database design includes the following tables:
+PostgreSQL will be used as the primary persistence layer.
+
+The proposed database design includes the following tables.
 
 ### wallets
+
 Stores wallet information and current balance.
 
+Proposed fields:
+
+- id
+- balance
+- created_at
+- updated_at
+
+Constraints:
+
+- Primary key on id.
+- Balance must not be negative.
+- Monetary values will use integer minor units.
+
 ### transfers
-Stores transfer details, source wallet, destination wallet, amount, and transfer status.
+
+Stores transfer details and processing status.
+
+Proposed fields:
+
+- id
+- idempotency_key
+- from_wallet_id
+- to_wallet_id
+- amount
+- status
+- failure_reason
+- created_at
+- updated_at
+
+Constraints:
+
+- Primary key on id.
+- Unique constraint on idempotency_key.
+- Foreign key references to source and destination wallets.
+- Amount must be greater than zero.
+- Source and destination wallets must be different.
+- Status must be PENDING, PROCESSED, or FAILED.
 
 ### ledger_entries
-Stores debit and credit entries associated with each transfer.
+
+Stores debit and credit entries associated with
+successfully processed transfers.
+
+Proposed fields:
+
+- id
+- transfer_id
+- wallet_id
+- entry_type
+- amount
+- created_at
+
+Constraints:
+
+- Primary key on id.
+- Foreign key reference to transfers.
+- Foreign key reference to wallets.
+- Entry type must be DEBIT or CREDIT.
+- Amount must be greater than zero.
+- Unique constraint on transfer_id and entry_type.
+
+Each successful transfer must produce exactly one DEBIT
+and one CREDIT entry within the same transaction.
+
+The unique constraint prevents duplicate entries of the
+same type. The transaction workflow and integration tests
+will enforce the requirement that both entries exist and
+have equal amounts.
 
 ### idempotency_records
-Stores idempotency keys and the original request/result information required to handle duplicate requests.
 
-Database constraints and indexes will be used to enforce data integrity and improve lookup performance.
+Stores durable request and response information required
+for safe replay.
 
-PostgreSQL is the preferred database as specified in the assignment.
+Proposed fields:
+
+- idempotency_key
+- request_payload
+- response_status
+- response_body
+- created_at
+- completed_at
+
+Constraints:
+
+- Primary key on idempotency_key.
+- Completed records must contain a response status
+  and response body.
+- Response information may remain unset while the key
+  is reserved inside an uncommitted transaction.
+
+Idempotency records will exist independently of transfer
+records so that terminal failures involving invalid wallet
+references or invalid transfer details can be persisted
+without violating transfer table constraints.
+
+Indexes will be added where appropriate to support
+transfer and ledger lookups.
 
 ## 4. API Contract
 
@@ -65,7 +176,11 @@ PostgreSQL is the preferred database as specified in the assignment.
 
 Endpoint:
 
-`POST /transfers`
+POST /transfers
+
+Content-Type:
+
+application/json
 
 Example request:
 
@@ -80,62 +195,238 @@ Example request:
 
 Expected behavior:
 
-- Validate the request.
-- Prevent transfers with invalid wallet details or amounts.
-- Return the original result for duplicate idempotency keys.
+- Parse the request and validate the idempotency key.
+- Check whether the idempotency key already exists.
+- Return the original stored HTTP status and response
+  body for an existing idempotency key, regardless of
+  changes to the transfer details.
+- Validate transfer details for newly reserved keys.
 - Execute successful transfers atomically.
-- Return an appropriate response for failed transfers.
+- Persist terminal business failure responses.
+- Prevent duplicate financial side effects.
+
+### Proposed Successful Response
+
+HTTP 201 Created
+
+```json
+{
+  "transferId": "transfer_001",
+  "status": "PROCESSED",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 100
+}
+```
+
+### Proposed Business Failure Response
+
+HTTP 422 Unprocessable Entity
+
+```json
+{
+  "transferId": "transfer_002",
+  "status": "FAILED",
+  "error": {
+    "code": "INSUFFICIENT_FUNDS",
+    "message": "Insufficient wallet balance"
+  }
+}
+```
+
+The HTTP status codes and response structures are
+proposed API design decisions.
+
+Duplicate requests will return the original stored HTTP
+status and response body.
+
+Malformed JSON or requests without a usable idempotency
+key will be rejected because they cannot participate
+in the idempotency contract.
+
+For requests with a usable key, transfer-specific
+validation will occur after idempotency resolution.
 
 ## 5. Idempotency Strategy
 
-Idempotency will be enforced using a database-backed idempotency record.
+Idempotency will be enforced using durable,
+database-backed idempotency records.
 
-- Store the idempotency key with a unique constraint.
-- Associate it with the original request and transfer result.
-- Detect duplicate requests using the stored key.
-- Return the original result without repeating transfer side effects.
-- Handle concurrent requests using database uniqueness guarantees and transaction safety.
+The strategy will:
 
-If the same key is reused with different request details, the request should be rejected rather than silently executing a different transfer.
+- Store each idempotency key with a unique constraint.
+- Store the original request payload.
+- Store the original HTTP response status and body.
+- Replay the original result for duplicate keys.
+- Replay the original result even when the same key
+  is reused with different transfer details.
+- Prevent another transfer from executing for an
+  existing completed key.
+- Persist successful and terminal business failure
+  responses.
+- Preserve idempotency across application restarts.
+
+### Concurrent Requests with the Same Key
+
+The implementation will use PostgreSQL uniqueness
+constraints to coordinate concurrent requests.
+
+The proposed reservation mechanism is:
+
+INSERT INTO idempotency_records (...)
+VALUES (...)
+ON CONFLICT (idempotency_key) DO NOTHING;
+
+The transaction that successfully inserts the record
+will own the processing of that request.
+
+A concurrent request attempting to reserve the same key
+will wait for the conflicting transaction to complete,
+subject to database and request timeouts.
+
+If the original transaction commits, the duplicate
+request will read and replay the committed response
+using a subsequent SQL statement.
+
+If the original transaction rolls back, another request
+may acquire the key and safely process the transfer.
+
+The idempotency reservation, financial changes, transfer
+status, and final response will be committed together
+within the same transaction.
+
+A reservation without a completed response will not be
+committed independently.
+
+Retryable infrastructure failures will not be persisted
+as terminal business outcomes.
 
 ## 6. Transaction and Concurrency Strategy
 
-The transfer workflow will use database transactions to ensure atomicity.
+The transfer workflow will use PostgreSQL transactions
+to guarantee atomicity and concurrency safety.
 
-Proposed approach:
+The proposed transaction isolation level is READ COMMITTED,
+combined with database uniqueness constraints and explicit
+wallet row-level locking.
+
+### Transaction Workflow
 
 1. Begin a database transaction.
-2. Validate and reserve the idempotency key.
-3. Lock source and destination wallet records.
-4. Acquire wallet locks in a deterministic order to reduce deadlock risk.
-5. Validate sufficient source wallet balance.
-6. Create the transfer record.
-7. Debit the source wallet.
-8. Credit the destination wallet.
-9. Create the corresponding ledger entries.
-10. Update transfer status.
-11. Commit the transaction.
 
-If an operation fails, the transaction should roll back to prevent partial balance updates or inconsistent ledger entries.
+2. Attempt to reserve the idempotency key using the
+   database uniqueness constraint.
 
-The locking strategy will ensure that concurrent transfers cannot spend the same available balance more than once.
+3. If the key already exists, retrieve the original
+   committed response and complete the transaction
+   without executing another transfer.
+
+4. Validate the transfer details for a newly reserved key.
+
+5. If the transfer details are invalid, persist the
+   terminal failure response in the idempotency record,
+   commit the transaction, and return the failure.
+
+6. Acquire source and destination wallet locks in a
+   deterministic order using SELECT FOR UPDATE.
+
+7. Verify that both wallet records exist.
+
+8. If a wallet does not exist, persist the terminal
+   failure response in the idempotency record without
+   creating a transfer row that violates foreign key
+   constraints. Commit and return the failure.
+
+9. Create a transfer record with PENDING status.
+
+10. Validate the available source wallet balance while
+    holding the wallet locks.
+
+11. If the source balance is insufficient:
+
+    - Transition the transfer from PENDING to FAILED.
+    - Record the failure reason.
+    - Persist the original failure response.
+    - Do not modify wallet balances.
+    - Do not create ledger entries.
+    - Commit the transaction.
+    - Return the stored failure response.
+
+12. If the transfer can be processed successfully:
+
+    - Debit the source wallet.
+    - Credit the destination wallet.
+    - Create the DEBIT ledger entry.
+    - Create the CREDIT ledger entry.
+    - Transition the transfer from PENDING to PROCESSED.
+    - Persist the original successful response.
+
+13. Commit the transaction before returning the result.
+
+### Locking Strategy
+
+Wallet records will be locked in a consistent order
+based on their identifiers.
+
+The source and destination roles will remain unchanged
+regardless of the order in which locks are acquired.
+
+The balance check and balance updates will occur while
+the required wallet locks are held.
+
+This prevents concurrent transfers from spending the
+same available balance more than once.
+
+Deterministic lock ordering reduces deadlock risk.
+
+### Transaction Failure Handling
+
+Terminal business failures will be committed with their
+original responses and without financial side effects.
+
+Retryable database or infrastructure failures will cause
+uncommitted changes to be rolled back.
+
+If the commit outcome is uncertain, a subsequent request
+using the same idempotency key will discover whether the
+original result was committed.
+
+This strategy prevents duplicate financial effects even
+when a response is lost after a successful commit.
 
 ## 7. Double-Entry Ledger
 
-Every successfully processed transfer must generate exactly two ledger entries:
+Every successfully processed transfer must generate
+exactly two ledger entries:
 
 - DEBIT entry for the source wallet.
 - CREDIT entry for the destination wallet.
 
-Both entries must be created within the same database transaction.
+Both entries will:
 
-The debit and credit amounts must be equal, ensuring that the ledger remains balanced.
+- Reference the same transfer.
+- Contain the same positive monetary amount.
+- Reference the appropriate wallet.
+- Be created within the same database transaction.
 
-Failed transfers must not produce partial ledger entries.
+The debit and credit amounts must be equal, ensuring
+that the ledger remains balanced.
+
+Wallet balance updates, ledger entries, transfer status,
+and the idempotency response must commit atomically.
+
+Failed transfers must not create ledger entries or
+modify wallet balances.
+
+If ledger creation fails, all uncommitted financial
+changes must be rolled back.
+
+The total balance across the source and destination
+wallets must remain unchanged after a successful transfer.
 
 ## 8. Transfer State Management
 
-The transfer lifecycle will support the states defined in the assignment:
+The transfer lifecycle will support:
 
 - PENDING
 - PROCESSED
@@ -143,96 +434,313 @@ The transfer lifecycle will support the states defined in the assignment:
 
 Allowed transitions:
 
-- PENDING → PROCESSED
-- PENDING → FAILED
+- PENDING -> PROCESSED
+- PENDING -> FAILED
 
-State transitions will be guarded to ensure retries and duplicate requests cannot cause repeated or invalid processing.
+PROCESSED and FAILED are terminal states.
+
+Terminal transfers must not transition back to PENDING.
+
+State transitions will be guarded through service-level
+validation and conditional database updates.
+
+A successful transfer will move from PENDING to PROCESSED
+within the same transaction.
+
+A valid transfer that fails due to insufficient funds
+will move from PENDING to FAILED and be committed without
+financial side effects.
+
+Requests with invalid wallet references or invalid
+transfer details will have their failure responses
+persisted in the idempotency table without creating
+invalid transfer records.
+
+Duplicate requests will replay the original outcome
+rather than initiating new state transitions.
 
 ## 9. Failure Handling and Retry Safety
 
-The implementation will consider the following scenarios:
+Failures will be classified into two categories.
 
-- Duplicate requests.
+### Terminal Business Failures
+
+Examples:
+
 - Insufficient wallet balance.
 - Invalid wallet identifiers.
-- Database transaction failures.
-- Concurrent transfer attempts.
-- Network failures and client retries.
-- Duplicate delivery of the same request.
+- Invalid transfer amount.
+- Transfers to the same wallet.
+- Monetary values exceeding supported limits.
 
-The system will ensure that retries do not create duplicate transfers or ledger entries.
+Terminal failure responses will be stored durably
+against the idempotency key.
 
-Database transaction rollback and idempotency guarantees will be used to maintain consistency.
+Where a valid transfer record exists, its status will
+transition to FAILED.
+
+No wallet balance changes or ledger entries will be
+committed for failed transfers.
+
+A subsequent request with the same idempotency key
+will replay the original failure even if the underlying
+business conditions have changed.
+
+For example, a transfer that failed due to insufficient
+funds must continue returning the original failure
+after the source wallet receives additional funds.
+
+A new transfer attempt requires a new idempotency key.
+
+### Retryable Infrastructure Failures
+
+Examples:
+
+- Database connection failures.
+- Transaction deadlocks.
+- Transient database errors.
+- Database lock timeouts.
+
+Uncommitted transaction changes will be rolled back.
+
+A retryable error response will be returned where
+appropriate.
+
+Retries will use the same idempotency key.
+
+If the original transaction committed but its response
+was lost, the original stored response will be replayed.
+
+If the original transaction did not commit, a retry
+may safely process the request.
+
+The implementation will not assume that a failed
+network response necessarily means the database
+transaction failed.
 
 ## 10. Testing Strategy
 
-Testing will focus on observable business behavior.
+Testing will focus on observable business behavior,
+transaction safety, and data consistency.
 
-Planned test scenarios:
+The implementation will follow the Red-Green-Refactor
+testing discipline.
+
+### Unit Tests
+
+Planned scenarios:
+
+- Valid transfer details.
+- Invalid transfer amount.
+- Missing or invalid idempotency key.
+- Source and destination wallets being the same.
+- Valid transfer state transitions.
+- Rejection of invalid state transitions.
+- Classification of business and infrastructure failures.
+
+### API and Service Tests
+
+Planned scenarios:
 
 - Successful wallet transfer.
 - Insufficient balance.
-- Duplicate idempotency key.
-- Same key with different request details.
-- Correct debit and credit ledger entries.
-- Ledger consistency.
-- Database rollback on failure.
-- Concurrent transfers from the same wallet.
-- Safe transfer state transitions.
+- Invalid wallet identifiers.
+- Duplicate idempotency key replays the original response.
+- Same key with different transfer details replays the
+  original response without executing another transfer.
+- Terminal failure remains replayable after wallet funding.
+- Invalid transfer details remain replayable using
+  the original idempotency key.
+- Original HTTP status and response body are preserved.
+- Response replay after a successful commit and lost response.
+- Safe retry after a rolled-back transaction.
 
-Where possible, integration tests will verify actual database transaction and concurrency behavior.
+### Database Integration Tests
 
-The implementation will follow the Red-Green-Refactor testing discipline described in the assignment.
+Planned scenarios:
+
+- Correct source wallet debit.
+- Correct destination wallet credit.
+- Exactly two ledger entries per successful transfer.
+- Equal debit and credit amounts.
+- Ledger consistency and balance conservation.
+- No ledger entries for failed transfers.
+- No balance changes for failed transfers.
+- FAILED transfer status is persisted for insufficient funds.
+- Transaction rollback after an injected persistence failure.
+- Idempotency survives application restarts.
+- Database constraints prevent invalid records.
+
+### Concurrency Tests
+
+Planned scenarios:
+
+- Concurrent requests using the same idempotency key.
+- Concurrent requests with different transfer details
+  using the same idempotency key.
+- Concurrent transfers from the same source wallet.
+- Prevention of double spending.
+- Concurrent transfers in opposite directions.
+- No duplicate ledger entries under concurrent requests.
+- Correct final wallet balances after concurrent transfers.
+
+Integration tests will use PostgreSQL to verify actual
+database transaction and locking behavior.
+
+Go's race detector will also be used to identify
+application-level data races.
+
+The race detector will complement, rather than replace,
+database concurrency tests.
 
 ## 11. Observability
 
-The implementation will include meaningful error handling and structured logging where appropriate.
+The implementation will include structured logging and
+meaningful error handling.
 
 Logs should help identify:
 
-- Transfer identifiers.
 - Request identifiers.
+- Transfer identifiers.
 - Transfer outcomes.
-- Failure reasons.
-- Transaction failures.
+- Idempotency replay events.
+- Business failure reasons.
+- Database transaction failures.
+- Transaction duration where appropriate.
 
-Sensitive information should not be included in logs.
+Sensitive information and full financial request
+payloads should not be included in application logs.
+
+Internal database errors should not be exposed directly
+to API consumers.
 
 ## 12. Assumptions and Trade-offs
 
-- PostgreSQL will be preferred for persistence.
-- Stored wallet balances will be maintained transactionally alongside ledger entries.
-- Database constraints will be used wherever possible to enforce invariants.
-- Row-level locking will be considered for concurrent wallet updates.
-- The initial implementation will prioritize correctness and simplicity over unnecessary distributed-system complexity.
+### Technology Stack
 
-Final implementation details may be adjusted based on the existing repository structure and technology stack.
+- Go will be used as the implementation language,
+  aligned with the backend role requirements.
+- Go's standard net/http package will be used for
+  HTTP request handling.
+- PostgreSQL will be used for persistence.
+- PostgreSQL will be accessed using the pgx driver.
+- SQL migrations will define the database schema.
+- Go's standard testing package will be used for tests.
+- gofmt will be used for code formatting.
+- golangci-lint will be used for linting.
+- GitHub Actions will be used for automated checks.
+
+### Monetary Representation
+
+- Monetary amounts will use integer minor units.
+- Floating-point arithmetic will not be used for balances.
+- The initial implementation assumes a single currency.
+- Monetary values must remain within supported integer limits.
+- Balance updates must not cause negative balances
+  or integer overflow.
+
+### Consistency and Persistence
+
+- Stored wallet balances will be maintained transactionally
+  alongside ledger entries.
+- PostgreSQL will be the source of truth.
+- Database constraints will enforce invariants wherever
+  practical.
+- Row-level locking will protect concurrent wallet updates.
+- Idempotency records will be retained for the lifetime
+  of this assignment's stored transfer history.
+
+### Scope
+
+- The initial implementation will prioritize correctness
+  and simplicity over unnecessary distributed-system
+  complexity.
+- External event queues and distributed transactions
+  are outside the initial scope.
+- Authentication, multi-currency transfers, and external
+  payment integrations are outside the initial scope.
+- Optional functionality will be considered only after
+  the core requirements are implemented and tested.
+
+These are proposed implementation decisions and will be
+documented in the final submission.
 
 ## 13. AI Usage
 
-ChatGPT will be used as an engineering assistance tool for:
+OpenAI ChatGPT has been used as an engineering assistance
+tool for:
 
-- Discussing architecture and implementation approaches.
+- Understanding the assignment requirements.
+- Drafting the initial technical approach.
+- Discussing architecture and implementation strategies.
 - Identifying edge cases and potential race conditions.
 - Reviewing database and transaction strategies.
 - Improving test scenarios.
-- Reviewing code quality and maintainability.
+- Assistance with Git commands and PR preparation.
 
-All suggestions and generated code will be reviewed, tested, and understood before being included in the final implementation.
+GitHub Copilot provided automated review feedback on
+the initial documentation pull request.
 
-The relevant AI conversation transcript or prompts will be maintained separately for submission as requested in the assignment.
+The technical approach was revised to address:
+
+- Original-result replay when an idempotency key is reused
+  with different transfer details.
+- Durable persistence of terminal business failures
+  for subsequent idempotent replay.
+
+AI-generated suggestions and code will be reviewed,
+tested, and understood before inclusion in the final
+implementation.
+
+The complete AI conversation transcript, or all prompts
+if transcript sharing is not possible, will be maintained
+for submission as requested in the assignment.
 
 ## 14. Implementation Plan
 
 The implementation will follow this sequence:
 
-1. Inspect the existing repository and technology stack.
-2. Finalize the database schema and constraints.
-3. Implement the domain and repository layers.
-4. Implement the transfer service and idempotency handling.
-5. Add transaction and concurrency safety.
-6. Implement the API handler.
-7. Add unit and integration tests.
-8. Update documentation and verify the complete workflow.
+1. Review the assignment requirements and repository
+   evaluation criteria.
 
-The primary objective is to deliver a clear, correct, testable, and reliable wallet transfer service.
+2. Finalize the technical approach and API contract.
+
+3. Configure the Go and PostgreSQL development environment.
+
+4. Initialize the project structure and dependencies.
+
+5. Define database schema, migrations, and constraints.
+
+6. Write initial failing tests for core transfer behavior.
+
+7. Implement the domain and repository layers.
+
+8. Implement atomic transfer processing and ledger recording.
+
+9. Add failing tests for idempotency and failure replay.
+
+10. Implement durable idempotency handling.
+
+11. Add concurrency tests and implement wallet locking.
+
+12. Implement the HTTP API handler and response mapping.
+
+13. Verify unit, API, integration, and concurrency tests.
+
+14. Refactor the implementation while preserving behavior.
+
+15. Configure linting, formatting, and automated CI checks.
+
+16. Update the README with setup instructions, API examples,
+    design decisions, and testing commands.
+
+17. Prepare the AI disclosure and final submission.
+
+18. Raise the final implementation pull request from the
+    solution branch into the upstream main branch.
+
+Development will use small, meaningful commits that
+represent logical changes.
+
+The primary objective is to deliver a clear, correct,
+testable, and reliable wallet transfer service.
