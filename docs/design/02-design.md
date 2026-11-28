@@ -1,6 +1,6 @@
 # 02 — Design
 
-Status: **In progress**. This doc is built step by step: §1 is approved, and the later sections are added as each one is agreed.
+Status: **In progress**. This doc is built step by step: §1–§4 are approved, and the later sections are added as each one is agreed.
 
 Background and alternatives: [00-research.md](00-research.md). Tests: [01-test-strategy.md](01-test-strategy.md).
 
@@ -115,7 +115,7 @@ CREATE TABLE idempotency_records (
 );
 ```
 
-- `request_hash` = SHA-256 of the canonical `(from, to, amount, metadata with sorted keys)`.
+- `request_hash` = SHA-256 of the canonical, parsed request, metadata included (see §4).
 - `response_*` are NULL only *inside* the transaction that claims the key. They're filled before COMMIT, and the post-test invariant asserts that no committed row has them NULL.
 
 ### 1.5 Triggers
@@ -153,3 +153,108 @@ SELECT id, kind, currency, balance FROM wallets WHERE id = $higher_id FOR NO KEY
 - **`FOR NO KEY UPDATE`** is the weakest lock that still serialises two transfers on one wallet, because it conflicts with itself. It's the same lock the `UPDATE wallets SET balance` would take anyway, so the explicit lock adds no extra strength. It only moves the lock earlier, ahead of the funds check, which closes the read-then-write race.
 - **`FOR UPDATE` is not used.** It's needed only to delete a wallet or change its key, and we never do either during a transfer. Using it would block every FK insert that references the wallet. That's how the deadlock in [00-research §4.1](00-research.md) happened.
 - Reproduced on Postgres 17.12: insert-first + `FOR UPDATE` deadlocks, and the other three combinations commit.
+
+---
+
+## 3. API contract (approved)
+
+Errors use RFC 9457 `application/problem+json` with a stable `code` extension member.
+
+### 3.1 `POST /transfers`
+
+```http
+POST /transfers
+Content-Type: application/json
+Idempotency-Key: abc123            ← optional; must equal the body key if both are sent
+
+{
+  "idempotencyKey": "abc123",
+  "fromWalletId":  "wallet_1",
+  "toWalletId":    "wallet_2",
+  "amount":        100,
+  "currency":      "USD",                     ← optional assertion
+  "metadata":      { "orderId": "ord_789" }   ← optional
+}
+```
+
+| Field | Rules |
+|---|---|
+| `idempotencyKey` | Required in the body or the header. 1–255 printable chars, case-sensitive. |
+| `fromWalletId`, `toWalletId` | Required, `^[A-Za-z0-9_-]{1,64}$`, and different from each other. |
+| `amount` | Required. A JSON integer in minor units, 1..int64 max. `100.5`, `"100"`, `1e2` and `null` are rejected. |
+| `currency` | Optional, `^[A-Z]{3}$`. If present it must equal both wallets' currency, else `422 currency_mismatch`. |
+| `metadata` | Optional. A flat string→string object, ≤ 20 keys, key ≤ 40, value ≤ 500. |
+| Unknown fields | 400. Body ≤ 1 MB, `Content-Type: application/json`. |
+
+Responses:
+- `201 Created`: the transfer with `status: PROCESSED`.
+- `422 insufficient_funds`: a problem document with a `transfer` member holding the stored `FAILED` transfer.
+- A replay (same key, same fingerprint) gets the original status and body, byte for byte, plus `Idempotent-Replayed: true`.
+
+### 3.2 Error codes
+
+| HTTP | `code` | Stored for replay |
+|---|---|---|
+| 400 | `invalid_json`, `invalid_amount`, `invalid_wallet_id`, `invalid_currency`, `same_wallet`, `missing_idempotency_key`, `invalid_idempotency_key`, `idempotency_key_mismatch`, `invalid_metadata` | No |
+| 403 | `system_wallet_forbidden` | No |
+| 404 | `wallet_not_found` | No |
+| 405 / 413 / 415 | `method_not_allowed` / `payload_too_large` / `unsupported_media_type` | No |
+| 422 | `insufficient_funds` (transfer stored as FAILED) | **Yes** |
+| 422 | `currency_mismatch` (no transfer row, because the composite FK forbids one) | **Yes** |
+| 422 | `idempotency_key_reused` (same key, different fingerprint) | No; the original record stays |
+| 503 | `service_unavailable` (DB down, `lock_timeout`, retries exhausted) + `Retry-After` | No |
+| 500 | `internal_error` | No |
+
+Rule: **only outcomes decided by business state are stored.** Every other response leaves the key free to be retried. There is no `409 in progress`, because a concurrent duplicate waits on the idempotency PK and then replays.
+
+### 3.3 Read endpoints
+
+- `GET /wallets/{id}` → `200 { id, currency, balance, updatedAt }` or `404 wallet_not_found`. Read from the primary.
+- `GET /transfers/{id}` → `200` transfer, or `404 transfer_not_found`. Lets a client that lost a response check the outcome.
+
+### 3.4 Operational limits
+
+| Limit | Value |
+|---|---|
+| HTTP read/write timeout | 10 s |
+| Request context deadline | 5 s |
+| Postgres `lock_timeout` / `statement_timeout` | 2 s / 3 s |
+| Retries on `40001` / `40P01` | 3 attempts, jittered backoff, then 503 |
+
+---
+
+## 4. Request fingerprint (idempotency hash)
+
+**Goal:** the same key must mean the same request. Changes that don't alter meaning (whitespace, JSON key order, header vs body key) must hash the same. Any change that *does* alter meaning, metadata included, must hash differently.
+
+**How:** we hash the **parsed, validated request**, never the raw body bytes.
+
+```go
+// fingerprintV1 is stable across whitespace and key order because it is
+// computed from decoded values, and encoding/json sorts map keys.
+type fingerprintV1 struct {
+    From     string            `json:"from"`
+    To       string            `json:"to"`
+    Amount   int64             `json:"amount"`
+    Currency string            `json:"currency"` // "" when not asserted
+    Metadata map[string]string `json:"metadata"` // nil normalised to {}
+}
+
+func Fingerprint(r TransferRequest) string {
+    canonical, _ := json.Marshal(fingerprintV1{...})        // compact, fixed field order, sorted map keys
+    sum := sha256.Sum256(append([]byte("transfer:v1:"), canonical...))
+    return hex.EncodeToString(sum[:])
+}
+```
+
+| Included | Excluded |
+|---|---|
+| `from`, `to`, `amount`, asserted `currency`, `metadata` | `idempotencyKey` (it's the lookup key itself), whether the key came from the header or the body, whitespace, JSON key order, HTTP headers |
+
+**Decisions**
+- **Metadata is included.** If it were excluded, a retry with changed metadata would silently get the old result, and the client would believe the new metadata was saved. Returning `422 idempotency_key_reused` makes that mistake visible. Stripe behaves the same way: reusing a key with different parameters is an error.
+- **Normalisation is semantic:** `metadata` absent, `null` and `{}` are all `{}`. `currency` absent is `""`, which differs from `"USD"`, because asserting a currency is a different request.
+- **No Unicode normalisation.** `é` (NFC) and `e + ◌́` (NFD) are different strings and different requests. We compare exactly what the client sent.
+- **Canonical form = Go `encoding/json` of a fixed struct.** Struct fields encode in declaration order, map keys are sorted, and the output is compact. JSON encoding also removes ambiguity: plain concatenation can't tell `"a|b","c"` from `"a","b|c"`, but JSON can.
+- **Versioned prefix `transfer:v1:`.** If the hashed fields ever change, old records keep their v1 meaning. The version is stored implicitly in the hash domain, and a v2 hasher can be introduced deliberately.
+- **Unit tests:** whitespace and key-order permutations → equal hash. Metadata value, key, amount or wallet changed → different hash. Metadata absent vs `{}` → equal. Currency absent vs `"USD"` → different. Header vs body key → equal.
