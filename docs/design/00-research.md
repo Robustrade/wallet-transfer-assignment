@@ -41,7 +41,7 @@ Sources are listed in §8.
 
 | Option | How | Verdict |
 |---|---|---|
-| **A. Pessimistic row locks in a fixed order** *(Proposed)* | In one transaction, `SELECT … FOR UPDATE` both wallets, **one statement per wallet, lowest id first**. This avoids the plan-order caveat with a single `ORDER BY` query. Then check the funds and update. | Predictable, needs no retry storm, and A→B / B→A traffic can't deadlock. It serialises writers on a hot wallet, which is acceptable at this scale. |
+| **A. Pessimistic row locks in a fixed order** *(Proposed)* | In one transaction, `SELECT … FOR NO KEY UPDATE` both wallets **before any insert that references them** (see §4.1), **one statement per wallet, lowest id first**. This avoids the plan-order caveat with a single `ORDER BY` query. Then check the funds and update. | Predictable, needs no retry storm, and A→B / B→A traffic can't deadlock. It serialises writers on a hot wallet, which is acceptable at this scale. |
 | B. Atomic conditional update | `UPDATE wallets SET balance = balance - $amt WHERE id=$from AND balance >= $amt`. Zero rows affected means insufficient funds. | No read-then-write at all. It still needs a fixed order across the two rows, so it's a refinement of A rather than a replacement. We can combine the two: lock in order, then use the guarded update as a second line of defence behind the CHECK. |
 | C. Optimistic `version` column | Read the version, then `UPDATE … WHERE version = $v`, and retry on conflict. | Breaks down on hot wallets, which is exactly the "many goroutines on one wallet" test, because of the retry storm. |
 | D. `SERIALIZABLE` isolation | Let Postgres SSI detect anomalies and retry on `40001`. | Correct, but correctness then rests on the retry loop, and failures surface under load. We keep a retry wrapper anyway, so this becomes a fallback rather than the main mechanism. |
@@ -115,9 +115,9 @@ The database, not only the Go code, enforces everything in this list:
 BEGIN (READ COMMITTED)
  1. INSERT idempotency_records(key, request_hash) ON CONFLICT DO NOTHING
       └─ 0 rows → SELECT stored record → hash differs? 422 : replay stored response. ROLLBACK/END.
- 2. INSERT transfers (..., status='PENDING')
- 3. SELECT … FROM wallets WHERE id = min(from,to) FOR UPDATE
-    SELECT … FROM wallets WHERE id = max(from,to) FOR UPDATE      ← fixed order, no deadlocks
+ 2. SELECT … FROM wallets WHERE id = min(from,to) FOR NO KEY UPDATE
+    SELECT … FROM wallets WHERE id = max(from,to) FOR NO KEY UPDATE   ← fixed order, BEFORE any FK insert
+ 3. INSERT transfers (..., status='PENDING')                            ← FK check takes FOR KEY SHARE
  4. domain check: same currency, sufficient funds
       └─ fail → UPDATE transfers SET status='FAILED' WHERE status='PENDING'
  5. UPDATE wallets SET balance = balance - amt  (from)   ← CHECK (balance>=0) is the last line of defence
@@ -127,6 +127,36 @@ BEGIN (READ COMMITTED)
  6. UPDATE idempotency_records SET response_status, response_body, transfer_id
 COMMIT                                 ← deferred ledger-balance trigger fires here
 ```
+
+### 4.1 Hidden foreign-key locks (found in review, reproduced on Postgres 17.12)
+
+When a row is inserted into `transfers` or `ledger_entries`, the FK check silently takes **`FOR KEY SHARE`** on each referenced `wallets` row. `FOR KEY SHARE` conflicts with **`FOR UPDATE`**, but *not* with `FOR NO KEY UPDATE`. A plain `UPDATE wallets SET balance = …` takes `FOR NO KEY UPDATE`, because `balance` isn't in any unique key.
+
+The earlier draft of this flow inserted the transfer *before* locking the wallets, and that order deadlocks:
+
+```
+X (A→C): INSERT transfer → KEY SHARE on A, C      Y (C→A): INSERT transfer → KEY SHARE on C, A
+X: SELECT A FOR UPDATE → waits for Y's KEY SHARE  Y: SELECT A FOR UPDATE → waits for X's KEY SHARE
+                                   → ERROR: deadlock detected
+```
+
+Experiment: two concurrent opposite transfers, one run per combination.
+
+| Order | Wallet lock | Result |
+|---|---|---|
+| insert first | `FOR UPDATE` | **deadlock detected** |
+| insert first | `FOR NO KEY UPDATE` | both commit |
+| lock first | `FOR UPDATE` | both commit |
+| lock first | `FOR NO KEY UPDATE` | both commit |
+
+**Decision: both fixes, as defence in depth.**
+1. **Lock wallets first**, in id order, before any insert that references them. No hidden lock is taken before the explicit, ordered ones.
+2. **Use `FOR NO KEY UPDATE`, not `FOR UPDATE`.** We never change wallet keys, so the weaker lock is enough to serialise balance changes, and it doesn't block other transactions' FK checks.
+
+Rules that follow from this:
+- Never `UPDATE` key columns (`wallets.id`, `wallets.currency`) during normal operation. That would take `FOR UPDATE` and bring the conflict back.
+- A hot wallet referenced by many concurrent inserts accumulates `KEY SHARE` lockers in a *MultiXact*. That's correct, but it has a cost at very high write volume. Monitor `pg_stat_slru` / MultiXact age if this ever runs at scale.
+- Test C4/C5 (opposite and cyclic transfers) is the regression test. It must stay green, and it would have caught this bug.
 
 The whole function runs inside a `withTx` helper that retries on `40001` and `40P01` with jitter and a small attempt cap. We don't expect either error, but the retry makes the code safe even if a lock order is ever wrong.
 

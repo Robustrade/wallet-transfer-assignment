@@ -71,6 +71,7 @@ These are written as SQL so they check the database's real state, not the app's 
 | C3 | **Bank test:** 10 wallets, 50 goroutines × 100 random transfers (random pairs and amounts, some larger than the balance). | Total money unchanged, all invariants hold, and each wallet's final balance equals the model's replay of the `PROCESSED` transfers. |
 | C4 | **Deadlock bait:** 50 goroutines A→B and 50 goroutines B→A, simultaneously and repeatedly. | No `40P01` deadlock errors, done before the timeout, invariants hold. |
 | C5 | **Three-way cycle:** A→B, B→C, C→A concurrently. | Same as C4. The fixed lock order covers cycles, not only pairs. |
+| C5b | **Hidden FK lock regression:** C4 with the race-widening hook placed *after* the transfer insert. Negative control: a variant that inserts before locking with `FOR UPDATE`. | The real flow never deadlocks. The negative control **must** hit `40P01`, which proves the FK `KEY SHARE` interaction is covered (`00-research.md` §4.1). |
 | C6 | **Concurrent same key, same payload:** 50 goroutines, one key. | 1 transfer, 2 ledger rows, 50 identical response bodies, 50 identical status codes. |
 | C7 | **Concurrent same key, different payloads:** 50 goroutines, one key, varying amounts. | Exactly one payload wins. Every other request gets the winner's replay (same payload) or 422 (different payload). Only one transfer exists. |
 | C8 | **Same key where the first attempt fails:** a concurrent burst with one key when funds are insufficient. | One `FAILED` transfer. All requests get the same failure response. No ledger rows. |
