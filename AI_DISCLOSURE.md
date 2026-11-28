@@ -62,17 +62,17 @@ Remote GitHub Actions, Go 1.24 toolchain compatibility, golangci-lint, and Linux
 
 ## 4. AI Assistance Records
 
-The prompt-based disclosure alternative is being used to document AI assistance.
+The assignment permits providing all prompts when a complete conversation transcript is unavailable. The prompt-based disclosure route is being used; a ChatGPT transcript translation is deferred. The original ChatGPT prompts have not yet been supplied. When provided, preserve each original prompt and add any English translation alongside it rather than replacing the original wording.
 
 | Record | Location | Status |
 |---|---|---|
-| ChatGPT prompts | `ai_disclosure/chatgpt-prompts.md` | Pending |
-| GitHub Copilot prompts | `ai_disclosure/copilot-prompts.md` | Available, with two missing attachment contents |
+| ChatGPT prompts | Intended: `ai_disclosure/chatgpt-prompts.md` | Pending; source file is not present |
+| GitHub Copilot prompts | `ai_disclosure/copilot-prompts.md` | Available, except for two missing attachment contents |
 | Automated technical approach review | Pull Request #226 | Available |
 
 The available Copilot prompts have been preserved from accessible local session history. Two earlier attachment payloads, identified as `Pasted text #1` in turns 3 and 4, could not be recovered.
 
-The original ChatGPT prompt record has not yet been supplied. Missing records have not been fabricated or represented as complete.
+The original ChatGPT prompt record has not yet been supplied. No ChatGPT prompts or translations have been fabricated or represented as complete.
 
 ## 5. Security and Privacy
 
