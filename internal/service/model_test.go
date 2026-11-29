@@ -67,7 +67,11 @@ func TestModel_RandomSequencesMatchTheReferenceModel(t *testing.T) {
 	ctx := context.Background()
 
 	rapid.Check(t, func(rt *rapid.T) {
-		db := testdb.New(t) //nolint:contextcheck // testdb owns its setup context; nothing to propagate here
+		// One database per iteration, released at the end of it: rapid runs
+		// hundreds of iterations when shrinking a failure, and keeping every
+		// database open until the test ends could exhaust max_connections.
+		db, release := testdb.Open(t) //nolint:contextcheck // testdb owns its setup context; nothing to propagate here
+		defer release()
 		store := postgres.NewStore(db)
 		svc := service.NewTransferService(postgres.ServiceStore{Store: store})
 		if _, err := svc.CreateWallet(ctx, "system_usd", domain.WalletKindSystem, "USD"); err != nil {

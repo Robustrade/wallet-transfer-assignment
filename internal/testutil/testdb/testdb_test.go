@@ -141,3 +141,24 @@ func TestInvariants_PassForSystemFundedTransfer(t *testing.T) {
 	}
 	invariants.Assert(t, db)
 }
+
+// Open's release closes the pool and drops the database at once, so a
+// test that makes many databases in a loop (rapid) does not hold them all
+// until the test ends.
+func TestOpen_ReleaseDropsTheDatabaseImmediately(t *testing.T) {
+	owner := testdb.New(t) // a separate connection to look from
+	db, release := testdb.Open(t)
+	var name string
+	if err := db.QueryRow(context.Background(), `SELECT current_database()`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	var exists bool
+	if err := owner.QueryRow(context.Background(),
+		`SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatalf("database %s still exists after release", name)
+	}
+}

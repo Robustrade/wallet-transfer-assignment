@@ -67,6 +67,17 @@ func WithRuntimeParam(name, value string) Option {
 // and no rows. The database is dropped when the test ends.
 func New(t testing.TB, opts ...Option) *pgxpool.Pool {
 	t.Helper()
+	pool, release := Open(t, opts...)
+	t.Cleanup(release)
+	return pool
+}
+
+// Open is New with the cleanup handed to the caller: release closes the
+// pool and drops the database. Use it when one test creates many databases
+// in a loop, such as a rapid property, so each is released before the
+// next instead of all staying open until the test ends.
+func Open(t testing.TB, opts ...Option) (pool *pgxpool.Pool, release func()) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("database test skipped in -short mode")
 	}
@@ -82,8 +93,9 @@ func New(t testing.TB, opts ...Option) *pgxpool.Pool {
 	defer cancel()
 
 	name := fmt.Sprintf("test_%d_%d", os.Getpid(), dbSeq.Add(1))
+	var err error
 	createMu.Lock()
-	_, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+templateName)
+	_, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+templateName)
 	createMu.Unlock()
 	if err != nil {
 		t.Fatalf("create test database: %v", err)
@@ -95,20 +107,23 @@ func New(t testing.TB, opts ...Option) *pgxpool.Pool {
 	for _, opt := range opts {
 		opt(cfg)
 	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	pool, err = pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatalf("connect to test database: %v", err)
 	}
 
-	t.Cleanup(func() {
-		pool.Close()
-		dropCtx, dropCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer dropCancel()
-		if _, err := admin.Exec(dropCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
-			t.Logf("drop test database %s: %v", name, err)
-		}
-	})
-	return pool
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			pool.Close()
+			dropCtx, dropCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer dropCancel()
+			if _, err := admin.Exec(dropCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+				t.Logf("drop test database %s: %v", name, err)
+			}
+		})
+	}
+	return pool, release
 }
 
 // errDockerUnavailable marks the one setup failure that skips the tests.
