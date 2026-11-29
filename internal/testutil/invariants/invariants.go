@@ -80,16 +80,26 @@ func Assert(t testing.TB, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	for _, v := range Violations(ctx, pool) {
+		t.Errorf("%s", v)
+	}
+}
+
+// Violations runs every invariant and returns one message per broken
+// rule, for callers that are not a testing.TB (such as rapid checks).
+func Violations(ctx context.Context, pool *pgxpool.Pool) []string {
+	var out []string
 	for _, c := range checks {
-		violations, err := collect(ctx, pool, c.query)
+		rows, err := collect(ctx, pool, c.query)
 		if err != nil {
-			t.Errorf("invariant %q: query failed: %v", c.name, err)
+			out = append(out, fmt.Sprintf("invariant %q: query failed: %v", c.name, err))
 			continue
 		}
-		if len(violations) > 0 {
-			t.Errorf("invariant %q violated by: %s", c.name, strings.Join(violations, "; "))
+		if len(rows) > 0 {
+			out = append(out, fmt.Sprintf("invariant %q violated by: %s", c.name, strings.Join(rows, "; ")))
 		}
 	}
+	return out
 }
 
 func collect(ctx context.Context, pool *pgxpool.Pool, query string) ([]string, error) {
