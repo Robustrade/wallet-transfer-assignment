@@ -159,6 +159,17 @@ func TestSchema_RejectsInvalidWrites(t *testing.T) {
 		{"balanced legs without the wallet balance changes",
 			[]string{pendingT2("a", "b", "10"), leg("a", "DEBIT", "10"), leg("b", "CREDIT", "10"), processT2},
 			integrityViolation, "does not match its ledger"},
+		// The guards read "latest entry" as the highest id. An entry slipped in
+		// with a lower id (OVERRIDING SYSTEM VALUE, or an id allocated before
+		// the wallet lock) would debit a without changing its balance: the
+		// deferred check would still see the older, higher-id entry.
+		{"ledger entry with an id below the wallet's latest",
+			[]string{pendingT2("a", "b", "10"),
+				`INSERT INTO ledger_entries (id, transfer_id, wallet_id, direction, amount, currency, balance_after)
+				 OVERRIDING SYSTEM VALUE VALUES (0, '` + t2 + `', 'a', 'DEBIT', 10, 'USD', 990)`,
+				`UPDATE wallets SET balance = balance + 10 WHERE id = 'b'`,
+				leg("b", "CREDIT", "10"), processT2},
+			integrityViolation, "out of order"},
 		{"lost update: balance written from a stale read",
 			[]string{pendingT2("a", "b", "10"),
 				`UPDATE wallets SET balance = 995 WHERE id = 'a'`, // should be 990
