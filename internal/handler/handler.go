@@ -10,23 +10,25 @@ import (
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/service"
 )
 
-// TransferCreator is the part of the service the write endpoint needs.
-type TransferCreator interface {
+// Service is what the handler needs from the service layer.
+type Service interface {
 	CreateTransfer(ctx context.Context, req domain.TransferRequest) (service.Result, error)
+	GetWallet(ctx context.Context, id domain.WalletID) (*domain.Wallet, error)
+	GetTransfer(ctx context.Context, id string) (*domain.Transfer, error)
 }
 
 // Handler serves the HTTP API.
 type Handler struct {
-	transfers TransferCreator
-	log       *slog.Logger
+	svc Service
+	log *slog.Logger
 }
 
 // New returns a handler. A nil logger discards logs.
-func New(transfers TransferCreator, log *slog.Logger) *Handler {
+func New(svc Service, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Handler{transfers: transfers, log: log}
+	return &Handler{svc: svc, log: log}
 }
 
 // Routes returns the API's router. Method-less patterns registered next to
@@ -36,8 +38,32 @@ func (h *Handler) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /transfers", h.createTransfer)
 	mux.HandleFunc("/transfers", methodNotAllowed(http.MethodPost))
+	mux.HandleFunc("GET /transfers/{id}", h.getTransfer)
+	mux.HandleFunc("/transfers/{id}", methodNotAllowed(http.MethodGet))
+	mux.HandleFunc("GET /wallets/{id}", h.getWallet)
+	mux.HandleFunc("/wallets/{id}", methodNotAllowed(http.MethodGet))
 	mux.HandleFunc("/", notFound)
 	return mux
+}
+
+// getWallet handles GET /wallets/{id}.
+func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) {
+	wallet, err := h.svc.GetWallet(r.Context(), domain.WalletID(r.PathValue("id")))
+	if err != nil {
+		writeError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, "application/json", api.FromWallet(wallet))
+}
+
+// getTransfer handles GET /transfers/{id}.
+func (h *Handler) getTransfer(w http.ResponseWriter, r *http.Request) {
+	tr, err := h.svc.GetTransfer(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeError(w, r, h.log, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, "application/json", api.FromTransfer(tr))
 }
 
 // createTransfer handles POST /transfers.
@@ -47,7 +73,7 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, h.log, err)
 		return
 	}
-	res, err := h.transfers.CreateTransfer(r.Context(), req)
+	res, err := h.svc.CreateTransfer(r.Context(), req)
 	if err != nil {
 		writeError(w, r, h.log, err)
 		return
