@@ -39,6 +39,10 @@ func NewTransferService(store Store) *TransferService {
 // unknown or SYSTEM wallets, a reused key, infrastructure failures) is
 // returned as an error, rolls back, and stores nothing.
 func (s *TransferService) CreateTransfer(ctx context.Context, req domain.TransferRequest) (Result, error) {
+	return s.run(ctx, req, false)
+}
+
+func (s *TransferService) run(ctx context.Context, req domain.TransferRequest, allowSystem bool) (Result, error) {
 	if err := req.Validate(); err != nil {
 		return Result{}, err
 	}
@@ -47,7 +51,7 @@ func (s *TransferService) CreateTransfer(ctx context.Context, req domain.Transfe
 	var res Result
 	err := s.store.WithinTx(ctx, func(ctx context.Context, uow UnitOfWork) error {
 		var err error
-		res, err = execute(ctx, uow, req, hash)
+		res, err = execute(ctx, uow, req, hash, allowSystem)
 		return err
 	})
 	if err != nil {
@@ -58,8 +62,9 @@ func (s *TransferService) CreateTransfer(ctx context.Context, req domain.Transfe
 
 // execute is the body of the transfer transaction. The order of steps is
 // the design's (02-design §2.2): claim the key, lock both wallets, and
-// only then insert rows that reference them.
-func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, hash string) (Result, error) {
+// only then insert rows that reference them. SYSTEM wallets are allowed
+// only on the internal funding path.
+func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, hash string, allowSystem bool) (Result, error) {
 	claimed, err := uow.ClaimIdempotencyKey(ctx, req.IdempotencyKey, hash)
 	if err != nil {
 		return Result{}, err
@@ -72,7 +77,7 @@ func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, ha
 	if err != nil {
 		return Result{}, err
 	}
-	if from.IsSystem() || to.IsSystem() {
+	if !allowSystem && (from.IsSystem() || to.IsSystem()) {
 		return Result{}, domain.ErrSystemWalletForbidden
 	}
 	if err := domain.CheckParties(from, to, req.Currency); err != nil {

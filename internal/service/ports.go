@@ -14,6 +14,7 @@ type Store interface {
 	// its state on each call.
 	WithinTx(ctx context.Context, fn func(ctx context.Context, uow UnitOfWork) error) error
 	GetWallet(ctx context.Context, id domain.WalletID) (*domain.Wallet, error)
+	GetSystemWallet(ctx context.Context, currency domain.Currency) (*domain.Wallet, error)
 	GetTransfer(ctx context.Context, id string) (*domain.Transfer, error)
 }
 

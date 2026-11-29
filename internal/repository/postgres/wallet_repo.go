@@ -138,6 +138,19 @@ func (t *Tx) ApplyBalanceChanges(ctx context.Context, changes ...domain.BalanceC
 	return nil
 }
 
+// GetSystemWallet returns the funding wallet for currency.
+func (s *Store) GetSystemWallet(ctx context.Context, currency domain.Currency) (*domain.Wallet, error) {
+	w, err := scanWallet(s.pool.QueryRow(ctx,
+		`SELECT `+walletColumns+` FROM wallets WHERE kind = 'SYSTEM' AND currency = $1`, currency))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: no SYSTEM wallet for %s", domain.ErrWalletNotFound, currency)
+	}
+	if err != nil {
+		return nil, classify(fmt.Errorf("get system wallet %s: %w", currency, err))
+	}
+	return w, nil
+}
+
 // GetWallet reads a wallet without locking it. Plain reads never block
 // on, or slow down, a transfer holding the row lock (MVCC).
 func (s *Store) GetWallet(ctx context.Context, id domain.WalletID) (*domain.Wallet, error) {
