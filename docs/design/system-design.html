@@ -154,7 +154,7 @@ footer{font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padd
     <span class="chip"><span class="dot" style="background:var(--credit)"></span>Test strategy · committed</span>
     <span class="chip"><span class="dot" style="background:var(--credit)"></span>Schema + locking · committed</span>
     <span class="chip"><span class="dot" style="background:var(--credit)"></span>API + fingerprint · committed</span>
-    <span class="chip"><span class="dot" style="background:var(--debit)"></span>Layout + commit plan · proposed</span>
+    <span class="chip"><span class="dot" style="background:var(--credit)"></span>Layout + commit plan · committed</span>
   </div>
 </header>
 
@@ -535,7 +535,8 @@ UPDATE idempotency_records SET response_status, response_body, transfer_id …</
   <h2>Design status</h2>
   <div class="cols">
     <div class="card"><span class="status done">COMMITTED</span><h3>Decided</h3><ul><li>Research and options · <code>00-research.md</code></li><li>Test strategy · <code>01-test-strategy.md</code></li><li>Schema, locking, API, fingerprint · <code>02-design.md</code></li></ul></div>
-    <div class="card"><span class="status prop">PROPOSED</span><h3>Waiting on approval</h3><ul><li>Package layout, with handler → service → domain ← repository</li><li>~33-commit plan with two red → green pairs</li><li>Migrations with goose, a <code>cmd/seed</code> command, the stdlib router</li></ul></div>
+    <div class="card"><span class="status done">COMMITTED</span><h3>Build plan</h3><ul><li>Package layout, with handler → service → domain ← repository</li><li>~33-commit plan with two red → green pairs</li><li>Migrations with goose, a <code>cmd/seed</code> command, the stdlib router</li></ul></div>
+    <div class="card"><span class="status prop">NEXT</span><h3>Implementation</h3><ul><li>Scaffold: Go module, lint, compose</li><li>Domain, then database, repository, service</li><li>Concurrency and fault tests, then HTTP</li></ul></div>
   </div>
 </section>
 

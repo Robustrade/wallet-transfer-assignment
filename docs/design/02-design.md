@@ -1,6 +1,6 @@
 # 02 — Design
 
-Status: **In progress**. This doc is built step by step: §1–§4 are approved, and the later sections are added as each one is agreed.
+Status: **Approved**. §1–§6 were agreed step by step. The visual summary is [system-design.html](system-design.html).
 
 Background and alternatives: [00-research.md](00-research.md). Tests: [01-test-strategy.md](01-test-strategy.md).
 
@@ -258,3 +258,91 @@ func Fingerprint(r TransferRequest) string {
 - **Canonical form = Go `encoding/json` of a fixed struct.** Struct fields encode in declaration order, map keys are sorted, and the output is compact. JSON encoding also removes ambiguity: plain concatenation can't tell `"a|b","c"` from `"a","b|c"`, but JSON can.
 - **Versioned prefix `transfer:v1:`.** If the hashed fields ever change, old records keep their v1 meaning. The version is stored implicitly in the hash domain, and a v2 hasher can be introduced deliberately.
 - **Unit tests:** whitespace and key-order permutations → equal hash. Metadata value, key, amount or wallet changed → different hash. Metadata absent vs `{}` → equal. Currency absent vs `"USD"` → different. Header vs body key → equal.
+
+---
+
+## 5. Package layout (approved)
+
+```
+cmd/
+  server/main.go            # config, pgxpool, migrations, router, graceful shutdown
+  seed/main.go              # dev only: create wallets, fund them from the SYSTEM wallet
+internal/
+  domain/                   # pure Go: no DB or HTTP imports
+    money.go  wallet.go  transfer.go  ledger.go  request.go  fingerprint.go  errors.go
+  service/
+    ports.go                # interfaces the service needs (consumer-defined)
+    transfer_service.go     # claim key → lock → validate → post → store result
+  repository/postgres/
+    tx.go                   # WithinTx + retry on 40001/40P01, lock/statement timeouts
+    wallet_repo.go  transfer_repo.go  ledger_repo.go  idempotency_repo.go
+  handler/
+    router.go  decode.go  problem.go  transfer_handler.go  wallet_handler.go
+  platform/config/
+  testutil/
+    testdb/                 # testcontainers + template database per test
+    invariants/             # the SQL ledger invariants
+migrations/                 # goose SQL files, embedded
+docs/design/
+```
+
+Dependencies point inward: `handler → service → domain ← repository`. The service only knows the interfaces in `ports.go`, so business logic never imports pgx.
+
+| Decision | Choice |
+|---|---|
+| Migrations | `pressly/goose` with embedded SQL files. Migrations hold schema only. |
+| HTTP router | stdlib `net/http` with Go 1.22+ method patterns |
+| Dev data | `cmd/seed` (`make seed`), funding wallets through ordinary transfers from the SYSTEM wallet |
+| Dependencies | `pgx/v5`, `goose`, `testcontainers-go`, `pgregory.net/rapid` |
+
+---
+
+## 6. Commit plan (approved)
+
+Conventional Commits with a layer scope. Every commit builds and passes lint. Only the two 🔴 commits contain a deliberately failing test: red→green pairs are kept for the two headline behaviours.
+
+| # | Commit |
+|---|---|
+| **Scaffold** | |
+| 1 | `chore: initialise Go module and line-ending rules` |
+| 2 | `chore(ci): add golangci-lint config and Makefile targets` |
+| 3 | `chore(docker): add docker-compose for local Postgres` |
+| **Domain** | |
+| 4 | `feat(domain): add Amount with overflow-safe arithmetic` |
+| 5 | `feat(domain): add Wallet with debit and credit rules` |
+| 6 | `feat(domain): add Transfer state machine` |
+| 7 | `feat(domain): add transfer request validation` |
+| 8 | `feat(domain): add canonical request fingerprint` |
+| **Database** | |
+| 9 | `feat(db): add initial schema migration` |
+| 10 | `feat(db): add ledger and transfer guard triggers` |
+| 11 | `test(db): add testcontainers harness and ledger invariant checker` |
+| 12 | `test(db): prove constraints reject invalid rows via raw SQL` |
+| **Repository** | |
+| 13 | `feat(repository): add transaction runner with retry on serialization and deadlock` |
+| 14 | `feat(repository): lock wallets in id order with FOR NO KEY UPDATE` |
+| 15 | `feat(repository): persist transfers and ledger entries` |
+| 16 | `feat(repository): claim, load and complete idempotency records` |
+| **Service** | |
+| 17 | `test(service): specify transfer outcomes (failing)` 🔴 |
+| 18 | `feat(service): implement atomic transfer workflow` 🟢 |
+| 19 | `test(service): specify idempotent replay behaviour (failing)` 🔴 |
+| 20 | `feat(service): make transfers idempotent` 🟢 |
+| 21 | `feat(service): fund wallets from the system wallet` |
+| **Concurrency and faults** | |
+| 22 | `test(integration): hot-wallet drain and bank test with negative control` |
+| 23 | `test(integration): opposite, cyclic and FK hidden-lock deadlock tests` |
+| 24 | `test(integration): concurrent requests with one idempotency key` |
+| 25 | `test(integration): fault injection for killed and cancelled transactions` |
+| 26 | `test(integration): model-based transfer sequences with rapid` |
+| **HTTP** | |
+| 27 | `feat(handler): add strict JSON decoding and RFC 9457 problems` |
+| 28 | `feat(handler): add POST /transfers` |
+| 29 | `feat(handler): add GET /wallets/{id} and GET /transfers/{id}` |
+| 30 | `test(handler): fuzz the transfer request decoder` |
+| **App and docs** | |
+| 31 | `feat(cmd): wire server with config, logging and graceful shutdown` |
+| 32 | `chore(docker): add Dockerfile, app service and seed command` |
+| 33 | `docs: add README with run, test and design overview` |
+
+The plan is a guide, not a contract. If implementation shows a commit should be split or reordered, the change is noted in that commit's message.
