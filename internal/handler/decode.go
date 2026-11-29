@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,8 +62,11 @@ func decodeTransferRequest(w http.ResponseWriter, r *http.Request) (domain.Trans
 			detail: "Content-Type must be application/json",
 		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	dec := json.NewDecoder(r.Body)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	if err != nil {
+		return domain.TransferRequest{}, decodeError(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 
 	var body transferBody
@@ -75,6 +79,9 @@ func decodeTransferRequest(w http.ResponseWriter, r *http.Request) (domain.Trans
 			return domain.TransferRequest{}, decodeError(err)
 		}
 		return domain.TransferRequest{}, badRequest(api.CodeInvalidJSON, "unexpected data after the JSON object")
+	}
+	if err := checkFieldNames(raw); err != nil {
+		return domain.TransferRequest{}, err
 	}
 
 	amount, err := parseAmount(body.Amount)
@@ -201,4 +208,82 @@ func metadataValues(m map[string]*string) (map[string]string, error) {
 		out[k] = *v
 	}
 	return out, nil
+}
+
+// bodyFields are the exact JSON names transferBody accepts.
+var bodyFields = map[string]bool{
+	"idempotencyKey": true, "fromWalletId": true, "toWalletId": true,
+	"amount": true, "currency": true, "metadata": true,
+}
+
+// checkFieldNames rejects what encoding/json lets through silently: a
+// field name in another case ("AMOUNT" fills Amount) and a repeated field
+// or metadata key (the last one wins). Either lets two readers of the same
+// body, say an audit log and this service, see different values. raw has
+// already decoded successfully as one JSON object.
+func checkFieldNames(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil { // {
+		return decodeError(err)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return decodeError(err)
+		}
+		name, _ := tok.(string)
+		switch {
+		case !bodyFields[name]:
+			return badRequest(api.CodeInvalidJSON, "unknown field %q (field names are case-sensitive)", name)
+		case seen[name]:
+			return badRequest(api.CodeInvalidJSON, "field %q appears more than once", name)
+		}
+		seen[name] = true
+		if name == "metadata" {
+			if err := checkMetadataKeys(dec); err != nil {
+				return err
+			}
+			continue
+		}
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return decodeError(err)
+		}
+	}
+	return nil
+}
+
+// checkMetadataKeys consumes the metadata value and rejects a key that
+// appears twice. A null or non-object value was already handled by the
+// typed decode.
+func checkMetadataKeys(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return decodeError(err)
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil // null: nothing more to read
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return decodeError(err)
+		}
+		k, _ := tok.(string)
+		if seen[k] {
+			return badRequest(domain.CodeInvalidMetadata, "metadata key %q appears more than once", k)
+		}
+		seen[k] = true
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			return decodeError(err)
+		}
+	}
+	_, err = dec.Token() // }
+	if err != nil {
+		return decodeError(err)
+	}
+	return nil
 }

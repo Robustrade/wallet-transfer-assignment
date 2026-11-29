@@ -102,6 +102,12 @@ func TestDecode_RejectsBadInput(t *testing.T) {
 		{"metadata nested", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"n":{"x":"y"}}}`, 400, domain.CodeInvalidMetadata},
 		{"metadata as array", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":["x"]}`, 400, domain.CodeInvalidMetadata},
 		{"metadata value null", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"note":null}}`, 400, domain.CodeInvalidMetadata},
+		// encoding/json matches field names case-insensitively and keeps the last
+		// duplicate, so a gateway that reads "amount" would see 1 while we moved 999.
+		{"field name in another case", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"AMOUNT":999}`, 400, api.CodeInvalidJSON},
+		{"only a case variant of a field", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","Amount":1}`, 400, api.CodeInvalidJSON},
+		{"duplicate field", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"amount":999}`, 400, api.CodeInvalidJSON},
+		{"duplicate metadata key", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"x":"1","x":"2"}}`, 400, domain.CodeInvalidMetadata},
 		{"body over 1 MB", `{"idempotencyKey":"` + strings.Repeat("k", MaxBodyBytes) + `"}`, 413, api.CodePayloadTooLarge},
 	}
 	for _, tt := range tests {
