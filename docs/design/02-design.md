@@ -184,7 +184,7 @@ Idempotency-Key: abc123            ← optional; must equal the body key if both
 
 | Field | Rules |
 |---|---|
-| `idempotencyKey` | Required in the body or the header. 1–255 printable chars, case-sensitive. |
+| `idempotencyKey` | Required in the body or the header. 1–255 characters, valid UTF-8, not blank, no control characters; case-sensitive. |
 | `fromWalletId`, `toWalletId` | Required, `^[A-Za-z0-9_-]{1,64}$`, and different from each other. |
 | `amount` | Required. A JSON integer in minor units, 1..int64 max. `100.5`, `"100"`, `1e2` and `null` are rejected. |
 | `currency` | Optional, `^[A-Z]{3}$`. If present it must equal both wallets' currency, else `422 currency_mismatch`. |
@@ -215,7 +215,7 @@ Rule: **only outcomes decided by business state are stored.** Every other respon
 ### 3.3 Read endpoints
 
 - `GET /wallets/{id}` → `200 { id, currency, balance, updatedAt }` or `404 wallet_not_found`. Read from the primary.
-- `GET /transfers/{id}` → `200` transfer, or `404 transfer_not_found`. Lets a client that lost a response check the outcome.
+- `GET /transfers/{id}` → `200` transfer, or `404 transfer_not_found`. Reads a transfer whose id the client knows. A client that lost the response does not know the id; it recovers by sending the same request with the same idempotency key, which replays the original result.
 
 ### 3.4 Operational limits
 

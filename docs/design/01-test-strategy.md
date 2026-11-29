@@ -60,15 +60,15 @@ These are written as SQL so they check the database's real state, not the app's 
 - **Pool size ≥ goroutine count** in tests. Otherwise the `pgxpool` queue serialises the requests and the test proves nothing.
 - **Widening the race window:** a test-only hook (an option on the service, nil in production) runs `SELECT pg_sleep(0.01)` between "lock wallets" and "write balances". A real race then shows up on every run instead of one run in a thousand.
 - **Negative control:** a deliberately broken transfer function with no `FOR UPDATE` (read the balance, check it in Go, write it back) is run through the same test. That test is **expected to fail**: it asserts the broken version loses or creates money. If it ever passes, our concurrency tests have gone blind.
-- **Repetition:** CI runs `go test -race -count=3 ./...`. Seeds come from `time.Now()`, are logged with `t.Logf`, and can be overridden with `TEST_SEED=` to reproduce a failure.
-- **Timeout:** every concurrency test runs under `context.WithTimeout`. A hang means a deadlock, and the test fails with a clear message.
+- **Repetition:** `make test-stress` reruns the concurrency, deadlock and fault tests with `-count=5`; the CI command runs everything once with `-race`. Seeds come from `time.Now()`, are logged with `t.Logf`, and can be overridden with `TEST_SEED=` to reproduce a failure.
+- **Timeout:** the deadlock tests (C4, C5) run under a one-minute `context.WithTimeout` with retries off, so a deadlock fails them with a clear message. The other concurrency tests use a background context and are bounded by `go test -timeout`; a hang there also fails the run, with goroutine dumps instead of a message.
 
 ### Scenarios
 | # | Scenario | Assertion |
 |---|---|---|
 | C1 | **Hot wallet drain:** A=1,000. 200 goroutines each send 10 from A to B. | Exactly 100 `PROCESSED` and 100 `FAILED(insufficient_funds)`. A=0, B=+1,000, all invariants hold. |
 | C2 | **Exact boundary race:** A=100, 2 goroutines each send 100. | Exactly 1 succeeds, A=0, and A was never −100. |
-| C3 | **Bank test:** 10 wallets, 50 goroutines × 100 random transfers (random pairs and amounts, some larger than the balance). | Total money unchanged, all invariants hold, and each wallet's final balance equals the model's replay of the `PROCESSED` transfers. |
+| C3 | **Bank test:** 10 wallets, 50 goroutines × 40 random transfers (random pairs and amounts, some larger than the balance). | Total money unchanged, all invariants hold, and each wallet's final balance equals the model's replay of the `PROCESSED` transfers. |
 | C4 | **Deadlock bait:** 50 goroutines A→B and 50 goroutines B→A, simultaneously and repeatedly. | No `40P01` deadlock errors, done before the timeout, invariants hold. |
 | C5 | **Three-way cycle:** A→B, B→C, C→A concurrently. | Same as C4. The fixed lock order covers cycles, not only pairs. |
 | C5b | **Hidden FK lock regression:** C4 with the race-widening hook placed *after* the transfer insert. Negative control: a variant that inserts before locking with `FOR UPDATE`. | The real flow never deadlocks. The negative control **must** hit `40P01`, which proves the FK `KEY SHARE` interaction is covered (`00-research.md` §4.1). |
@@ -76,7 +76,8 @@ These are written as SQL so they check the database's real state, not the app's 
 | C7 | **Concurrent same key, different payloads:** 50 goroutines, one key, varying amounts. | Exactly one payload wins. Every other request gets the winner's replay (same payload) or 422 (different payload). Only one transfer exists. |
 | C8 | **Same key where the first attempt fails:** a concurrent burst with one key when funds are insufficient. | One `FAILED` transfer. All requests get the same failure response. No ledger rows. |
 | C9 | **Readers during writes:** 20 goroutines poll `GET /wallets/{id}` while C1 runs. | Reads never block for longer than the lock hold time, never see a negative balance and never see a value outside [0, 1,000]. |
-| C10 | **Negative control:** the naive no-lock transfer under the C1/C3 load. | **Fails**: money is lost or created, or the balance goes negative. This proves C1 and C3 can detect the bug. |
+| C10 | **Negative control:** the naive no-lock transfer under the C1 load, with the database balance guards (migration 00004) switched off. | **Fails**: money is lost or created, or the balance goes negative. This proves the invariant checks can detect the bug. |
+| C10b | The same naive transfer with the balance guards on. | Postgres refuses the lost updates (SQLSTATE 23000) and every invariant holds: the database stops the bug even when the Go code is wrong. |
 
 ---
 
@@ -84,13 +85,13 @@ These are written as SQL so they check the database's real state, not the app's 
 
 | # | Fault | How | Assertion |
 |---|---|---|---|
-| F1 | **Response lost after commit** | Call the service, throw away the result, call again with the same key. | The second call returns the identical stored response. There is still 1 transfer. |
+| F1 | **Response lost after commit** | Call the service, throw away the result, call again with the same key. | The second call returns the identical stored response. There is still 1 transfer. Implemented as `TestIdempotency_RetryAfterLostResponseReplaysTheOriginal`. |
 | F2 | **Backend killed mid-transaction** | The hook captures `pg_backend_pid()`, and a side connection runs `pg_terminate_backend(pid)` after the locks are taken. | The call returns an error (mapped to 503). Nothing partial is stored: no transfer, no idempotency record, balances unchanged. A retry with the same key **succeeds exactly once**. |
 | F3 | **Client context cancelled mid-transaction** | Cancel the context inside the hook. | Same as F2. The connection goes back to the pool or is discarded cleanly, so the pool doesn't leak (pool stats are checked). |
 | F4 | **Deadline exceeded while waiting for a lock** | Hold a wallet lock from a side transaction, and give the request a 50 ms timeout. | The request errors. The side transaction then commits, and the state is consistent. |
 | F5 | **Serialization or deadlock error surfaces** | A test hook forces a `40001` error once. | The `withTx` retry succeeds on the second attempt. Exactly one transfer is recorded. |
 | F6 | **Retry limit exhausted** | Force `40001` on every attempt. | The call errors after N attempts. Nothing is committed. |
-| F7 | **DB unavailable** | Stop the container, or point the pool at a dead port. | 503. A retry after recovery with the same key works. |
+| F7 | **DB unavailable** | Point the pool at a dead port. | 503 with `Retry-After`. (A retry after recovery is not tested separately; it is the ordinary same-key path, covered by F1 and the idempotency tests.) |
 
 ---
 
@@ -121,7 +122,7 @@ These are written as SQL so they check the database's real state, not the app's 
 | Amount == balance | Succeeds, balance becomes exactly 0 |
 | Amount == balance + 1 | `FAILED insufficient_funds` (422), stored and replayable |
 | Unknown `from` or `to` wallet | 404 `wallet_not_found`. Not stored as a transfer, because an FK can't reference a missing wallet. The decision on storing an idempotency record for this case is in Q-T1. |
-| Currency mismatch | 422 `currency_mismatch`, stored as `FAILED` |
+| Currency mismatch | 422 `currency_mismatch`. The response is stored under the idempotency key for replay; no transfer row is written, because the transfer never existed for these wallets. |
 | Credit would overflow int64 on `to` | Rejected (domain check, plus Postgres `bigint out of range` as a backstop). The transaction rolls back cleanly. |
 | SYSTEM wallet as `from` | Allowed, because that's how funding works. Whether it's exposed via the public API is Q-T2. |
 | SYSTEM wallet as `to` | Allowed (a withdrawal to the outside world), or rejected (Q-T2) |

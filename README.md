@@ -22,7 +22,7 @@ curl -s -X POST localhost:8080/transfers -H 'Content-Type: application/json' \
 # send it again: same 201 body, plus "Idempotent-Replayed: true"
 
 curl -s localhost:8080/wallets/wallet_1     # {"id":"wallet_1","currency":"USD","balance":75000,...}
-curl -s localhost:8080/transfers/<id>       # check an outcome after a lost response
+curl -s localhost:8080/transfers/<id>       # read a transfer by id (after a lost response, re-POST with the same key instead)
 docker compose down                         # add -v to drop the data
 ```
 
