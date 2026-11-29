@@ -43,7 +43,8 @@ func writeError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err er
 	}
 	switch {
 	case errors.Is(r.Context().Err(), context.Canceled):
-		// Nobody is listening; nothing was committed (the transaction rolled back).
+		// Nobody is listening. The transaction was canceled; unless COMMIT had
+		// already been sent, it rolled back. A retry with the same key is safe.
 		log.InfoContext(r.Context(), "client went away", "method", r.Method, "path", r.URL.Path)
 	case p.Status >= 500:
 		log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "status", p.Status, "error", err)

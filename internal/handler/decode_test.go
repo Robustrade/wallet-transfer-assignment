@@ -189,3 +189,15 @@ func TestDecode_MetadataNullMeansNone(t *testing.T) {
 		t.Fatalf("metadata = %v, want nil", req.Metadata)
 	}
 }
+
+// A 503 can follow a lost COMMIT acknowledgement, after the transfer did
+// commit. The response must not claim that nothing happened; it must tell
+// the client the outcome is unconfirmed and to retry with the same key,
+// which replays the stored result if the transfer went through.
+func TestErrorProblem_UnavailableDoesNotClaimNothingHappened(t *testing.T) {
+	p := errorProblem(fmt.Errorf("%w: connection reset during commit", domain.ErrUnavailable))
+	if strings.Contains(p.Detail, "did not take effect") || !strings.Contains(p.Detail, "unconfirmed") ||
+		!strings.Contains(p.Detail, "same idempotency key") {
+		t.Fatalf("503 detail = %q", p.Detail)
+	}
+}

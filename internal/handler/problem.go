@@ -33,7 +33,7 @@ func errorProblem(err error) api.Problem {
 			"the amount would overflow the destination balance")
 	case errors.Is(err, domain.ErrUnavailable), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return api.NewProblem(http.StatusServiceUnavailable, api.CodeServiceUnavailable,
-			"the request did not take effect; retry with the same idempotency key")
+			"the outcome is unconfirmed; retry with the same idempotency key, which returns the original result if the transfer went through")
 	default:
 		return api.NewProblem(http.StatusInternalServerError, api.CodeInternalError, "")
 	}

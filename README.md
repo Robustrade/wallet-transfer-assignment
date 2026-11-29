@@ -44,7 +44,7 @@ docker compose down                         # add -v to drop the data
 | 422 `currency_mismatch` | Wallets (or the asserted currency) differ | Yes |
 | 422 `idempotency_key_reused` | The same key was sent with a different request | No. The original outcome stands. |
 | 400 / 403 / 404 / 405 / 413 / 415 | Invalid input, SYSTEM wallet, unknown wallet, wrong method, body > 1 MB, not JSON | No. The key can be reused. |
-| 503 + `Retry-After` | Lock timeout, database down, retries exhausted | No. Nothing happened, so retry with the same key. |
+| 503 + `Retry-After` | Lock timeout, database down, retries exhausted | No. The outcome is unconfirmed (a lost COMMIT acknowledgement can hide a committed transfer), so retry with the same key: you get the original result if it went through. |
 
 Errors are RFC 9457 `application/problem+json` documents with a stable `code`. The full contract is in [02-design §3](docs/design/02-design.md).
 

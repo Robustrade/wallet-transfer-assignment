@@ -81,8 +81,10 @@ type Tx struct {
 // the configured attempts, with jittered backoff. fn must therefore build
 // all of its state inside the call.
 //
-// Errors that mean "nothing happened, try later" are wrapped with
-// domain.ErrUnavailable.
+// Transient errors are wrapped with domain.ErrUnavailable. They usually
+// mean nothing was committed, but an error while waiting for COMMIT to be
+// acknowledged leaves the outcome unknown: the commit may have succeeded.
+// Callers rely on idempotency, not on this error, to make a retry safe.
 func (s *Store) WithinTx(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
 	var err error
 	for attempt := 1; ; attempt++ {
