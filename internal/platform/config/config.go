@@ -42,11 +42,16 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		v = strings.TrimSpace(v)
 		return v, ok && v != ""
 	}
-	duration := func(name string, dst *time.Duration) {
+	// duration parses a positive duration of at least minimum.
+	duration := func(name string, dst *time.Duration, minimum time.Duration) {
 		if v, ok := get(name); ok {
 			d, err := time.ParseDuration(v)
 			if err != nil || d <= 0 {
 				errs = append(errs, fmt.Errorf("%s: %q is not a positive duration", name, v))
+				return
+			}
+			if d < minimum {
+				errs = append(errs, fmt.Errorf("%s: %q is below the minimum of %s", name, v, minimum))
 				return
 			}
 			*dst = d
@@ -69,10 +74,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			c.DBMaxConns = int32(n)
 		}
 	}
-	duration("DB_LOCK_TIMEOUT", &c.DBLockTimeout)
-	duration("DB_STATEMENT_TIMEOUT", &c.DBStatementTimeout)
-	duration("REQUEST_TIMEOUT", &c.RequestTimeout)
-	duration("SHUTDOWN_TIMEOUT", &c.ShutdownTimeout)
+	// Postgres takes these in whole milliseconds and reads 0 as "off", so
+	// anything below 1ms would silently disable the timeout.
+	duration("DB_LOCK_TIMEOUT", &c.DBLockTimeout, time.Millisecond)
+	duration("DB_STATEMENT_TIMEOUT", &c.DBStatementTimeout, time.Millisecond)
+	duration("REQUEST_TIMEOUT", &c.RequestTimeout, 0)
+	duration("SHUTDOWN_TIMEOUT", &c.ShutdownTimeout, 0)
 	if v, ok := get("MIGRATE_ON_START"); ok {
 		b, err := strconv.ParseBool(v)
 		if err != nil {

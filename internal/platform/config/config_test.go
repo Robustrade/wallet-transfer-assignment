@@ -50,3 +50,20 @@ func TestLoad_ReportsEveryProblem(t *testing.T) {
 		}
 	}
 }
+
+// Postgres takes lock_timeout and statement_timeout in whole milliseconds
+// and treats 0 as "no timeout", so a sub-millisecond value would silently
+// turn the timeout off.
+func TestLoad_DatabaseTimeoutsAreAtLeastOneMillisecond(t *testing.T) {
+	for _, name := range []string{"DB_LOCK_TIMEOUT", "DB_STATEMENT_TIMEOUT"} {
+		_, err := Load(env(map[string]string{"DATABASE_URL": "postgres://x", name: "500us"}))
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s=500us: error = %v, want it rejected", name, err)
+		}
+		c, err := Load(env(map[string]string{"DATABASE_URL": "postgres://x", name: "1ms"}))
+		if err != nil {
+			t.Errorf("%s=1ms: %v", name, err)
+		}
+		_ = c
+	}
+}
