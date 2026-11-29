@@ -1,7 +1,14 @@
 .DS_Store
 coverage/
+coverage.out
+*.coverprofile
+*.prof
 dist/
 build/
 .tmp/
 .env
 .env.*
+!.env.example
+bin/
+*.exe
+*.test
