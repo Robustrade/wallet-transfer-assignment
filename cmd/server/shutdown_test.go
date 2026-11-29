@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/wait"
 )
 
 // When graceful shutdown runs out of time, requests still in flight must be
@@ -38,7 +40,7 @@ func TestShutdown_CancelsRequestsStillRunningAtTheDeadline(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 	}()
-	<-started
+	wait.For(t, started, "the request to reach the handler")
 
 	begin := time.Now()
 	err = shutdown(srv, cancelRequests, 100*time.Millisecond)

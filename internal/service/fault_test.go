@@ -14,6 +14,7 @@ import (
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/domain"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/repository/postgres"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/service"
+	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/wait"
 )
 
 // assertNothingCommitted checks that a failed attempt left no trace.
@@ -63,13 +64,14 @@ func pauseOnce(paused, release chan struct{}) service.Hooks {
 func TestFault_BackendKilledMidTransaction(t *testing.T) {
 	paused, release := make(chan struct{}), make(chan struct{})
 	e := newEnv(t).withService(service.WithHooks(pauseOnce(paused, release)))
+	unpause := releaser(t, release)
 
 	done := make(chan error, 1)
 	go func() {
 		_, err := e.svc.CreateTransfer(context.Background(), request("killed", "a", "b", 100))
 		done <- err
 	}()
-	<-paused
+	wait.For(t, paused, "the transfer to reach the hook")
 	// The transfer's connection is idle inside its open transaction.
 	n := e.count(t, `SELECT count(*) FROM (
 	                   SELECT pg_terminate_backend(pid) FROM pg_stat_activity
@@ -78,9 +80,9 @@ func TestFault_BackendKilledMidTransaction(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("terminated %d backends, want exactly the paused transfer's", n)
 	}
-	close(release)
+	unpause()
 
-	if err := <-done; !errors.Is(err, domain.ErrUnavailable) {
+	if err := wait.For(t, done, "the killed transfer to return"); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("error = %v, want ErrUnavailable (a retry is safe)", err)
 	}
 	assertNothingCommitted(t, e, "killed")
@@ -125,6 +127,9 @@ func TestFault_DeadlineWhileWaitingForALock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Runs even if an assertion below fails; a holder left open would keep
+	// its connection checked out and hang the pool's cleanup.
+	defer func() { _ = holder.Rollback(bg) }()
 	if _, err := holder.Exec(bg, `SELECT 1 FROM wallets WHERE id = 'a' FOR NO KEY UPDATE`); err != nil {
 		t.Fatal(err)
 	}

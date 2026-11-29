@@ -21,6 +21,7 @@ import (
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/service"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/invariants"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/testdb"
+	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/wait"
 )
 
 // widen holds the wallet locks a little longer inside every transfer, so
@@ -221,26 +222,26 @@ func TestConcurrency_ReadDoesNotWaitForALockedWallet(t *testing.T) {
 		<-release
 		return nil
 	}}))
+	unpause := releaser(t, release)
 
 	done := make(chan outcome, 1)
 	go func() {
 		res, err := e.svc.CreateTransfer(context.Background(), request("held", "a", "b", 10))
 		done <- outcome{res, err}
 	}()
-	<-paused // the transfer now holds the lock on a and b
+	wait.For(t, paused, "the transfer to take its locks") // it now holds the lock on a and b
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	w, err := e.store.GetWallet(ctx, "a")
 	if err != nil {
-		close(release)
 		t.Fatalf("balance read while the wallet is locked: %v (a read must never wait on a row lock)", err)
 	}
 	if w.Balance != 1000 {
 		t.Errorf("read %d during the transfer, want the committed 1000", w.Balance)
 	}
-	close(release)
-	if o := <-done; o.err != nil || o.res.Status != http.StatusCreated {
+	unpause()
+	if o := wait.For(t, done, "the held transfer to commit"); o.err != nil || o.res.Status != http.StatusCreated {
 		t.Fatalf("held transfer: %v %d", o.err, o.res.Status)
 	}
 	if got := e.balance(t, "a"); got != 990 {

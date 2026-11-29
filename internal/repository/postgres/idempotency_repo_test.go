@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/repository/postgres"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/invariants"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/testdb"
+	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/wait"
 )
 
 var hashA, hashB = strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -101,6 +103,11 @@ func TestIdempotency_ConcurrentClaimWaitsForTheFirstTransaction(t *testing.T) {
 
 			claimed := make(chan struct{})
 			release := make(chan struct{})
+			// Let the first transaction go even if the test fails while it is
+			// paused; otherwise it keeps its connection and the pool's cleanup
+			// waits forever. Registered after testdb.New, so it runs first.
+			unpause := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(unpause)
 			firstDone := make(chan error, 1)
 			go func() {
 				firstDone <- store.WithinTx(ctx, func(ctx context.Context, tx *postgres.Tx) error {
@@ -115,12 +122,13 @@ func TestIdempotency_ConcurrentClaimWaitsForTheFirstTransaction(t *testing.T) {
 					return nil
 				})
 			}()
-			<-claimed
+			wait.For(t, claimed, "the first transaction to claim the key")
 
 			type result struct {
 				claimed bool
 				status  int
 				waited  time.Duration
+				err     error // reported by the test goroutine, not from here
 			}
 			secondDone := make(chan result, 1)
 			go func() {
@@ -141,9 +149,7 @@ func TestIdempotency_ConcurrentClaimWaitsForTheFirstTransaction(t *testing.T) {
 					}
 					return nil
 				})
-				if err != nil {
-					t.Error(err)
-				}
+				r.err = err
 				r.waited = time.Since(start)
 				secondDone <- r
 			}()
@@ -154,11 +160,14 @@ func TestIdempotency_ConcurrentClaimWaitsForTheFirstTransaction(t *testing.T) {
 			case <-time.After(300 * time.Millisecond):
 				// Still blocked on the key, as expected.
 			}
-			close(release)
-			if err := <-firstDone; err != nil && !errors.Is(err, errRollback) {
+			unpause()
+			if err := wait.For(t, firstDone, "the first transaction to finish"); err != nil && !errors.Is(err, errRollback) {
 				t.Fatal(err)
 			}
-			r := <-secondDone
+			r := wait.For(t, secondDone, "the second claim to finish")
+			if r.err != nil {
+				t.Fatal(r.err)
+			}
 
 			if firstCommits && (r.claimed || r.status != 201) {
 				t.Fatalf("after the first commit, second got claimed=%v status=%d; want a replay of 201", r.claimed, r.status)

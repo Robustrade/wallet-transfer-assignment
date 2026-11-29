@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -127,4 +128,15 @@ func decodeProblem(t *testing.T, body []byte) api.Problem {
 		t.Fatalf("decode problem %s: %v", body, err)
 	}
 	return p
+}
+
+// releaser returns a func that closes release once. It is also registered
+// as a cleanup, which runs before the test database's own cleanup: if the
+// test fails while a transfer is paused on release, the transfer is let go
+// and returns its connection, instead of making pool.Close wait forever.
+func releaser(t *testing.T, release chan struct{}) func() {
+	t.Helper()
+	f := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(f)
+	return f
 }
