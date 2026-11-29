@@ -96,6 +96,7 @@ func TestInvariants_DetectViolations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db := testdb.New(t)
+			testdb.DisableBalanceGuards(t, db) // the database itself would refuse these states
 			if err := tt.setup(db); err != nil {
 				t.Fatal(err)
 			}

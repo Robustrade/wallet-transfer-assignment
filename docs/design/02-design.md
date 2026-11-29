@@ -126,6 +126,10 @@ CREATE TABLE idempotency_records (
 | `ledger_entries_immutable` (BEFORE UPDATE OR DELETE) | Raises an error, because corrections are new entries. |
 | `transfers_guard_update` (BEFORE UPDATE) | Only `PENDING→PROCESSED` / `PENDING→FAILED`. `idempotency_key`, the wallets, `amount`, `currency` and `metadata` are immutable. |
 | `transfers_ledger_balanced` (CONSTRAINT TRIGGER, DEFERRABLE INITIALLY DEFERRED) | At COMMIT, a `PROCESSED` transfer has exactly a DEBIT on `from` and a CREDIT on `to`, each of `amount`. A `FAILED` transfer has no entries. |
+| `ledger_entries_running_balance` (BEFORE INSERT, migration 00004) | A new entry's `balance_after` equals the wallet's previous `balance_after` (0 for the first) ± `amount`, so `balance_after` is always the wallet's ledger sum. It takes the wallet's `FOR NO KEY UPDATE` lock, which the service already holds, so writers that skip the lock are serialized too. |
+| `wallets_balance_matches_ledger`, `ledger_entries_wallet_matches` (CONSTRAINT TRIGGERS, deferred, migration 00004) | At COMMIT, every wallet that was written or posted to has `balance` equal to its latest `balance_after` (0 with no entries). |
+
+The last two were added after an independent review: the transfer check alone let an `UPDATE wallets SET balance = …` with a wrong value, such as a lost update, commit cleanly. With them, `wallets.balance = SUM(ledger)` holds for every wallet at every commit, enforced by Postgres. `TestConcurrency_DatabaseRefusesTheNaiveTransfer` races a no-lock transfer and shows the database refusing the lost updates.
 
 ---
 

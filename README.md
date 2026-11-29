@@ -67,7 +67,7 @@ claim idempotency key ─► lock both wallets (lower id first, FOR NO KEY UPDAT
 | Same request? | SHA-256 of the *parsed* request, metadata included | Whitespace and key order don't matter, and changed metadata is detected. |
 | Replay | Stored response bytes (`BYTEA`, not `JSONB`) | JSONB reorders keys. The tests caught this. |
 | Ledger | Append-only legs, money enters only from a SYSTEM wallet | The ledger always sums to zero, and corrections are new entries. |
-| Database guards | FKs, CHECKs, UNIQUEs, guard triggers, a deferred balance trigger | A bug in Go can't commit an unbalanced or illegal state. |
+| Database guards | FKs, CHECKs, UNIQUEs, guard triggers, deferred checks that each transfer's legs balance and that every wallet balance equals its ledger | A bug in Go can't commit an unbalanced transfer or a balance the ledger doesn't back. A racing no-lock transfer is refused by Postgres (tested). |
 
 Layers: `handler → service → domain ← repository`. The service drives Postgres through interfaces it defines itself (`internal/service/ports.go`), so business logic never imports the driver.
 

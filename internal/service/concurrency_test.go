@@ -9,9 +9,11 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/domain"
@@ -345,10 +347,13 @@ func (r *recorder) Helper() {}
 
 // C10: the negative control. The same drain as C1, run through the naive
 // no-lock transfer, must break the ledger. If it ever stays consistent,
-// the concurrency tests above have stopped being able to see the bug.
+// the concurrency tests above have stopped being able to see the bug. The
+// database balance guards (migration 00004) would refuse the broken
+// commits, so they are off here; C10b checks them.
 func TestConcurrency_NegativeControl_NaiveTransferLosesMoney(t *testing.T) {
 	const workers = 100
 	db := testdb.New(t, testdb.WithMaxConns(workers+10))
+	testdb.DisableBalanceGuards(t, db)
 	store := postgres.NewStore(db)
 	svc := service.NewTransferService(postgres.ServiceStore{Store: store})
 	ctx := context.Background()
@@ -377,4 +382,45 @@ func TestConcurrency_NegativeControl_NaiveTransferLosesMoney(t *testing.T) {
 		t.Fatal("the naive transfer kept the ledger consistent: the concurrency tests can no longer detect lost updates")
 	}
 	t.Logf("naive transfer broke the ledger as expected: %v", rec.violations)
+}
+
+// C10b: the same naive transfer with the database guards on. Lost updates
+// must now be refused at the database (SQLSTATE 23000) instead of
+// committing, so the ledger stays consistent even though the Go code is
+// wrong. This is the "a Go bug cannot commit an illegal state" claim.
+func TestConcurrency_DatabaseRefusesTheNaiveTransfer(t *testing.T) {
+	const workers = 100
+	db := testdb.New(t, testdb.WithMaxConns(workers+10))
+	svc := service.NewTransferService(postgres.ServiceStore{Store: postgres.NewStore(db)})
+	ctx := context.Background()
+	for _, w := range []struct {
+		id   domain.WalletID
+		kind domain.WalletKind
+	}{{"system_usd", domain.WalletKindSystem}, {"a", domain.WalletKindUser}, {"b", domain.WalletKindUser}} {
+		if _, err := svc.CreateWallet(ctx, w.id, w.kind, "USD"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.Fund(ctx, "seed", "a", 1000); err != nil {
+		t.Fatal(err)
+	}
+
+	var refused atomic.Int32
+	race(workers, func(i int) {
+		err := naiveTransfer(ctx, db, "naive-"+strconv.Itoa(i), "a", "b", 10)
+		var pgErr *pgconn.PgError
+		switch {
+		case err == nil, errors.Is(err, domain.ErrInsufficientFunds):
+		case errors.As(err, &pgErr) && pgErr.Code == "23000":
+			refused.Add(1)
+		default:
+			t.Errorf("naive transfer: %v", err)
+		}
+	})
+
+	if refused.Load() == 0 {
+		t.Fatal("no naive transfer was refused: the race never produced a lost update, so this test proved nothing")
+	}
+	t.Logf("database refused %d of %d naive transfers", refused.Load(), workers)
+	invariants.Assert(t, db)
 }

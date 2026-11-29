@@ -82,9 +82,17 @@ func pendingT2(from, to string, amount string) string {
 	        VALUES ('` + t2 + `', 'k2', '` + from + `', '` + to + `', ` + amount + `, 'USD')`
 }
 
+// leg inserts a ledger entry with a correct running balance_after, so each
+// case reaches the rule it is about instead of the running-balance check.
 func leg(wallet, direction, amount string) string {
+	sign := "-"
+	if direction == "CREDIT" {
+		sign = "+"
+	}
 	return `INSERT INTO ledger_entries (transfer_id, wallet_id, direction, amount, currency, balance_after)
-	        VALUES ('` + t2 + `', '` + wallet + `', '` + direction + `', ` + amount + `, 'USD', 0)`
+	        VALUES ('` + t2 + `', '` + wallet + `', '` + direction + `', ` + amount + `, 'USD',
+	                COALESCE((SELECT balance_after FROM ledger_entries WHERE wallet_id = '` + wallet + `'
+	                           ORDER BY id DESC LIMIT 1), 0) ` + sign + ` ` + amount + `)`
 }
 
 const processT2 = `UPDATE transfers SET status = 'PROCESSED' WHERE id = '` + t2 + `'`
@@ -99,7 +107,7 @@ func TestSchema_RejectsInvalidWrites(t *testing.T) {
 		// ledger_entries
 		{"ledger entry for a missing transfer",
 			[]string{`INSERT INTO ledger_entries (transfer_id, wallet_id, direction, amount, currency, balance_after)
-			          VALUES ('99999999-9999-9999-9999-999999999999', 'a', 'DEBIT', 1, 'USD', 0)`},
+			          VALUES ('99999999-9999-9999-9999-999999999999', 'a', 'DEBIT', 1, 'USD', 999)`},
 			foreignKey, "ledger_entries_transfer_id_fkey"},
 		{"ledger entry for a missing wallet",
 			[]string{pendingT2("a", "b", "10"), leg("ghost", "DEBIT", "10")},
@@ -133,8 +141,30 @@ func TestSchema_RejectsInvalidWrites(t *testing.T) {
 			integrityViolation, "FAILED transfer"},
 		{"ledger legs added to an already processed transfer",
 			[]string{`INSERT INTO ledger_entries (transfer_id, wallet_id, direction, amount, currency, balance_after)
-			          VALUES ('` + t1 + `', 'b', 'DEBIT', 5, 'USD', 0)`},
+			          VALUES ('` + t1 + `', 'b', 'DEBIT', 5, 'USD', -5)`},
 			unique, "ledger_entries_one_leg_per_direction"},
+
+		// wallet balance must equal the ledger (00004)
+		{"balance changed without a ledger entry",
+			[]string{`UPDATE wallets SET balance = balance + 5 WHERE id = 'b'`},
+			integrityViolation, "does not match its ledger"},
+		{"wallet created with a balance",
+			[]string{`INSERT INTO wallets (id, currency, balance) VALUES ('c', 'USD', 100)`},
+			integrityViolation, "does not match its ledger"},
+		{"ledger entry with a wrong running balance",
+			[]string{pendingT2("a", "b", "10"),
+				`INSERT INTO ledger_entries (transfer_id, wallet_id, direction, amount, currency, balance_after)
+				 VALUES ('` + t2 + `', 'a', 'DEBIT', 10, 'USD', 1000)`},
+			integrityViolation, "expected 990"},
+		{"balanced legs without the wallet balance changes",
+			[]string{pendingT2("a", "b", "10"), leg("a", "DEBIT", "10"), leg("b", "CREDIT", "10"), processT2},
+			integrityViolation, "does not match its ledger"},
+		{"lost update: balance written from a stale read",
+			[]string{pendingT2("a", "b", "10"),
+				`UPDATE wallets SET balance = 995 WHERE id = 'a'`, // should be 990
+				`UPDATE wallets SET balance = balance + 10 WHERE id = 'b'`,
+				leg("a", "DEBIT", "10"), leg("b", "CREDIT", "10"), processT2},
+			integrityViolation, "does not match its ledger"},
 
 		// transfers
 		{"processed transfer moved to FAILED",
@@ -222,7 +252,13 @@ func TestSchema_AllowsValidWrites(t *testing.T) {
 		name  string
 		stmts []string
 	}{
-		{"system wallet goes negative", []string{`UPDATE wallets SET balance = -5000 WHERE id = 'sys'`}},
+		{"system wallet goes negative", []string{
+			`INSERT INTO transfers (id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency)
+			 VALUES ('` + t2 + `', 'fund-b', 'sys', 'b', 5000, 'USD')`,
+			`UPDATE wallets SET balance = balance - 5000 WHERE id = 'sys'`, // -6000
+			`UPDATE wallets SET balance = balance + 5000 WHERE id = 'b'`,
+			leg("sys", "DEBIT", "5000"), leg("b", "CREDIT", "5000"), processT2,
+		}},
 		{"balanced transfer between users", []string{
 			pendingT2("a", "b", "10"),
 			`UPDATE wallets SET balance = balance - 10 WHERE id = 'a'`,
@@ -240,6 +276,8 @@ func TestSchema_AllowsValidWrites(t *testing.T) {
 			processT2, // status first, legs later: the check is deferred to COMMIT
 			`INSERT INTO ledger_entries (transfer_id, wallet_id, direction, amount, currency, balance_after) VALUES
 			   ('` + t2 + `', 'b', 'CREDIT', 10, 'USD', 10), ('` + t2 + `', 'a', 'DEBIT', 10, 'USD', 990)`,
+			`UPDATE wallets SET balance = balance + 10 WHERE id = 'b'`, // balances after the legs
+			`UPDATE wallets SET balance = balance - 10 WHERE id = 'a'`,
 		}},
 	}
 	for _, tt := range tests {

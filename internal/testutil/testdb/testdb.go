@@ -186,3 +186,20 @@ func migrateTemplate(ctx context.Context, dsn string) error {
 	}
 	return nil
 }
+
+// DisableBalanceGuards turns off the triggers that make the database refuse
+// a wallet balance that differs from its ledger (migration 00004), on this
+// test database only. Negative controls use it to show that the invariant
+// checks still see a corrupt ledger when the database lets one through.
+func DisableBalanceGuards(t testing.TB, db *pgxpool.Pool) {
+	t.Helper()
+	for _, s := range []string{
+		`ALTER TABLE ledger_entries DISABLE TRIGGER ledger_entries_running_balance`,
+		`ALTER TABLE ledger_entries DISABLE TRIGGER ledger_entries_wallet_matches`,
+		`ALTER TABLE wallets DISABLE TRIGGER wallets_balance_matches_ledger`,
+	} {
+		if _, err := db.Exec(context.Background(), s); err != nil {
+			t.Fatalf("disable balance guards: %v", err)
+		}
+	}
+}
