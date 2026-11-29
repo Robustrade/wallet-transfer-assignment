@@ -1,0 +1,599 @@
+<title>Wallet Transfer Design</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: a single reading column of numbered-free sections; each diagram sits in its own scrollable "plate", and the ledger's two legs (debit amber / credit teal) give the palette. */
+:root{
+  --bg:#f5f7f8; --surface:#ffffff; --sunk:#eaeff1; --line:#cfd8dc;
+  --fg:#16232b; --muted:#566872;
+  --credit:#0f8a72; --debit:#b86a00; --lock:#c98a00; --idem:#6a4fc4; --read:#2f6fb5; --fail:#c23b3b; --ok:#1f8a4c;
+  --credit-soft:#d8f1ea; --debit-soft:#fbead2; --idem-soft:#e8e2fa; --read-soft:#dce9f7; --fail-soft:#f8dddd;
+  --font-display:"Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body:"IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono:"IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f171c; --surface:#16222a; --sunk:#1c2b34; --line:#2c3f4a;
+    --fg:#e4edf1; --muted:#97aab4;
+    --credit:#3cc4a6; --debit:#f0a640; --lock:#f2b84b; --idem:#a68cf2; --read:#6fa8e8; --fail:#f07474; --ok:#4cc27e;
+    --credit-soft:#123a33; --debit-soft:#3d2a10; --idem-soft:#2a2346; --read-soft:#172f48; --fail-soft:#3e1d1d;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f171c; --surface:#16222a; --sunk:#1c2b34; --line:#2c3f4a;
+  --fg:#e4edf1; --muted:#97aab4;
+  --credit:#3cc4a6; --debit:#f0a640; --lock:#f2b84b; --idem:#a68cf2; --read:#6fa8e8; --fail:#f07474; --ok:#4cc27e;
+  --credit-soft:#123a33; --debit-soft:#3d2a10; --idem-soft:#2a2346; --read-soft:#172f48; --fail-soft:#3e1d1d;
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--font-body)}
+.wrap{max-width:1040px;margin:0 auto;padding-block:40px 80px;padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));display:grid;gap:56px}
+h1,h2,h3{font-family:var(--font-display);text-wrap:balance;margin:0;line-height:1.2}
+h1{font-size:clamp(2rem,4.5vw,3rem);font-weight:700;letter-spacing:-.01em}
+h2{font-size:1.6rem;font-weight:600}
+h3{font-size:1.1rem;font-weight:600}
+p{margin:0;max-width:68ch}
+code,.mono{font-family:var(--font-mono);font-size:.88em}
+.eyebrow{font:600 .72rem/1 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+section{display:grid;gap:18px;min-width:0}
+.lede{color:var(--muted);font-size:1.05rem}
+
+/* header */
+header{display:grid;gap:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:500 .78rem/1 var(--font-mono);padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);display:inline-flex;gap:6px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.85rem;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+
+/* plates hold diagrams */
+.plate{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;min-width:0}
+.plate svg{display:block;min-width:720px;width:100%;height:auto}
+.plate.narrow svg{min-width:560px}
+.caption{font-size:.85rem;color:var(--muted)}
+
+/* svg tokens */
+svg text{font-family:var(--font-body);fill:var(--fg)}
+svg .t-muted{fill:var(--muted)}
+svg .t-mono{font-family:var(--font-mono)}
+svg .box{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+svg .box-sunk{fill:var(--sunk);stroke:var(--line);stroke-width:1}
+svg .wire{fill:none;stroke:var(--line);stroke-width:2}
+svg .wire-write{fill:none;stroke:var(--credit);stroke-width:2.5}
+svg .wire-read{fill:none;stroke:var(--read);stroke-width:2;stroke-dasharray:6 5}
+svg .wire-fail{fill:none;stroke:var(--fail);stroke-width:2.5}
+svg .wire-lock{fill:none;stroke:var(--lock);stroke-width:2.5}
+svg .f-credit{fill:var(--credit)} svg .f-debit{fill:var(--debit)} svg .f-read{fill:var(--read)}
+svg .f-idem{fill:var(--idem)} svg .f-lock{fill:var(--lock)} svg .f-fail{fill:var(--fail)} svg .f-ok{fill:var(--ok)}
+svg .s-credit-soft{fill:var(--credit-soft)} svg .s-debit-soft{fill:var(--debit-soft)} svg .s-idem-soft{fill:var(--idem-soft)}
+svg .s-read-soft{fill:var(--read-soft)} svg .s-fail-soft{fill:var(--fail-soft)}
+svg .lane{fill:var(--sunk)}
+svg .pulse{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+/* tx steps */
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:8px;counter-reset:s}
+.steps li{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:start;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);transition:background .25s,border-color .25s,transform .25s}
+.steps li::before{counter-increment:s;content:counter(s);font:600 .85rem/26px var(--font-mono);width:26px;height:26px;text-align:center;border-radius:50%;background:var(--sunk);color:var(--muted)}
+.steps li.active{border-color:var(--credit);background:var(--credit-soft);transform:translateX(4px)}
+.steps li.active::before{background:var(--credit);color:var(--surface)}
+.steps li > div{min-width:0}
+.steps code{display:block;margin-top:4px;color:var(--muted);white-space:pre-wrap;word-break:break-word}
+.tag{font:500 .7rem/1 var(--font-mono);padding:5px 8px;border-radius:4px;white-space:nowrap;letter-spacing:.04em}
+.tag.lock{background:var(--debit-soft);color:var(--debit)}
+.tag.idem{background:var(--idem-soft);color:var(--idem)}
+.tag.ledger{background:var(--credit-soft);color:var(--credit)}
+.tag.db{background:var(--sunk);color:var(--muted)}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{font:500 .85rem/1 var(--font-body);padding:9px 14px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--fg);cursor:pointer}
+button:hover{border-color:var(--credit)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--credit);outline-offset:2px}
+
+/* two-up */
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:16px}
+.two > *{min-width:0}
+.verdict{font:600 .8rem/1 var(--font-mono);letter-spacing:.06em}
+.verdict.bad{color:var(--fail)} .verdict.good{color:var(--ok)}
+
+/* tables */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:.9rem}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 .72rem/1.3 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);background:var(--sunk)}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums;font-family:var(--font-mono);white-space:nowrap}
+
+/* load */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
+.stat{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:14px 16px;display:grid;gap:4px;align-content:start}
+.stat b{font:600 1.5rem/1.1 var(--font-display);font-variant-numeric:tabular-nums}
+.stat span{font-size:.85rem;color:var(--muted)}
+.calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:20px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:18px}
+@media (max-width:760px){.calc{grid-template-columns:1fr}}
+.field{display:grid;grid-template-columns:1fr 92px;gap:10px;align-items:center;font-size:.9rem}
+.field input{font:500 .9rem var(--font-mono);padding:7px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);width:100%}
+.fields{display:grid;gap:10px}
+.bars{display:grid;gap:14px;align-content:start}
+.bar{display:grid;gap:5px}
+.bar .lbl{display:flex;justify-content:space-between;gap:10px;font-size:.85rem}
+.bar .lbl b{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-weight:600}
+.track{position:relative;height:14px;border-radius:4px;background:var(--sunk);overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;border-radius:4px;transition:width .4s}
+.target{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg)}
+.note{font-size:.85rem;color:var(--muted)}
+
+/* lists */
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:16px;display:grid;gap:10px;align-content:start;min-width:0}
+.card ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:.92rem}
+.status{font:600 .7rem/1 var(--font-mono);letter-spacing:.06em;padding:4px 7px;border-radius:4px}
+.status.done{background:var(--credit-soft);color:var(--credit)}
+.status.prop{background:var(--debit-soft);color:var(--debit)}
+footer{font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padding-top:16px}
+
+@media (prefers-reduced-motion: reduce){
+  .steps li{transition:none}
+  svg .pulse{animation:none}
+}
+</style>
+
+<div class="wrap">
+
+<header>
+  <span class="eyebrow">Robustrade · wallet-transfer-assignment · solution/manish-neemnarayan</span>
+  <h1>Wallet Transfer Design</h1>
+  <p class="lede">How a <code>POST /transfers</code> request moves money exactly once. The page covers the path a request takes, the single Postgres transaction that keeps the ledger balanced, why the locks are taken in the order they are, and the load the design is sized for.</p>
+  <div class="chips">
+    <span class="chip"><span class="dot" style="background:var(--credit)"></span>Research · committed</span>
+    <span class="chip"><span class="dot" style="background:var(--credit)"></span>Test strategy · committed</span>
+    <span class="chip"><span class="dot" style="background:var(--credit)"></span>Schema + locking · committed</span>
+    <span class="chip"><span class="dot" style="background:var(--credit)"></span>API + fingerprint · committed</span>
+    <span class="chip"><span class="dot" style="background:var(--debit)"></span>Layout + commit plan · proposed</span>
+  </div>
+</header>
+
+<!-- ARCHITECTURE -->
+<section id="flow">
+  <span class="eyebrow">Request path</span>
+  <h2>From client to ledger</h2>
+  <p>Writes go through every layer and end in one database transaction. Balance reads are a plain primary-key lookup on the primary. They take no row lock, so polling never slows a transfer down.</p>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--credit)"></span>Write path (POST /transfers)</span>
+    <span><span class="dot" style="background:var(--read)"></span>Read path (GET /wallets/{id})</span>
+    <span><span class="dot" style="background:var(--idem)"></span>Idempotency replay</span>
+  </div>
+  <div class="plate">
+    <svg id="archSvg" viewBox="0 0 960 430" role="img" aria-label="Architecture: client, handler, service, repository, Postgres with four tables">
+      <!-- boxes -->
+      <g>
+        <rect class="box" x="20" y="120" width="130" height="120" rx="10"/>
+        <text x="85" y="160" text-anchor="middle" font-weight="600" font-size="16">Client</text>
+        <text x="85" y="184" text-anchor="middle" class="t-muted" font-size="12">retries with the</text>
+        <text x="85" y="200" text-anchor="middle" class="t-muted" font-size="12">same key</text>
+
+        <rect class="box" x="210" y="100" width="150" height="160" rx="10"/>
+        <text x="285" y="132" text-anchor="middle" font-weight="600" font-size="16">Handler</text>
+        <text x="285" y="156" text-anchor="middle" class="t-muted" font-size="12">strict JSON decode</text>
+        <text x="285" y="174" text-anchor="middle" class="t-muted" font-size="12">validate · map errors</text>
+        <text x="285" y="192" text-anchor="middle" class="t-muted" font-size="12">RFC 9457 problems</text>
+        <text x="285" y="236" text-anchor="middle" class="t-mono t-muted" font-size="11">net/http</text>
+
+        <rect class="box" x="420" y="100" width="150" height="160" rx="10"/>
+        <text x="495" y="132" text-anchor="middle" font-weight="600" font-size="16">Service</text>
+        <text x="495" y="156" text-anchor="middle" class="t-muted" font-size="12">fingerprint request</text>
+        <text x="495" y="174" text-anchor="middle" class="t-muted" font-size="12">transfer workflow</text>
+        <text x="495" y="192" text-anchor="middle" class="t-muted" font-size="12">domain rules</text>
+        <text x="495" y="236" text-anchor="middle" class="t-mono t-muted" font-size="11">no pgx import</text>
+
+        <rect class="box" x="630" y="100" width="150" height="160" rx="10"/>
+        <text x="705" y="132" text-anchor="middle" font-weight="600" font-size="16">Repository</text>
+        <text x="705" y="156" text-anchor="middle" class="t-muted" font-size="12">WithinTx + retry</text>
+        <text x="705" y="174" text-anchor="middle" class="t-muted" font-size="12">ordered row locks</text>
+        <text x="705" y="192" text-anchor="middle" class="t-muted" font-size="12">plain SQL</text>
+        <text x="705" y="236" text-anchor="middle" class="t-mono t-muted" font-size="11">pgx/v5 · pgxpool</text>
+
+        <!-- postgres -->
+        <rect class="box" x="830" y="40" width="115" height="350" rx="12"/>
+        <text x="887" y="68" text-anchor="middle" font-weight="600" font-size="15">Postgres</text>
+        <text x="887" y="86" text-anchor="middle" class="t-mono t-muted" font-size="10">one primary</text>
+        <rect x="842" y="104" width="91" height="52" rx="6" class="s-idem-soft"/>
+        <text x="887" y="126" text-anchor="middle" font-size="11" font-weight="600">idempotency</text>
+        <text x="887" y="142" text-anchor="middle" font-size="11" font-weight="600">_records</text>
+        <rect x="842" y="166" width="91" height="52" rx="6" class="s-debit-soft"/>
+        <text x="887" y="190" text-anchor="middle" font-size="11" font-weight="600">wallets</text>
+        <text x="887" y="206" text-anchor="middle" font-size="10" class="t-mono t-muted">NO KEY UPDATE</text>
+        <rect x="842" y="228" width="91" height="52" rx="6" class="box-sunk"/>
+        <text x="887" y="258" text-anchor="middle" font-size="11" font-weight="600">transfers</text>
+        <rect x="842" y="290" width="91" height="52" rx="6" class="s-credit-soft"/>
+        <text x="887" y="314" text-anchor="middle" font-size="11" font-weight="600">ledger</text>
+        <text x="887" y="330" text-anchor="middle" font-size="11" font-weight="600">_entries</text>
+        <text x="887" y="372" text-anchor="middle" font-size="10" class="t-muted">deferred check</text>
+        <text x="887" y="384" text-anchor="middle" font-size="10" class="t-muted">at COMMIT</text>
+      </g>
+
+      <!-- write wires -->
+      <path id="wW" class="wire-write" d="M150 160 H210 M360 160 H420 M570 160 H630 M780 160 H842"/>
+      <path id="pathWrite" fill="none" stroke="none" d="M150 160 H842"/>
+      <!-- read wires -->
+      <path class="wire-read" d="M150 210 H210 M360 210 H420 M570 210 H630 M780 210 C810 210 815 192 842 192"/>
+      <path id="pathRead" fill="none" stroke="none" d="M150 210 H780 C810 210 815 192 842 192"/>
+      <!-- replay -->
+      <path class="wire" stroke-dasharray="3 4" d="M842 130 C760 60 260 60 150 140"/>
+      <path id="pathReplay" fill="none" stroke="none" d="M842 130 C760 60 260 60 150 140"/>
+      <text x="495" y="58" text-anchor="middle" font-size="12" class="t-muted">same key → stored response replayed, nothing re-executed</text>
+
+      <!-- bottom notes -->
+      <text x="85" y="300" text-anchor="middle" font-size="12" class="t-muted">201 · 422 · replay</text>
+      <text x="285" y="300" text-anchor="middle" font-size="12" class="t-muted">400 · 404 · 413 · 415</text>
+      <text x="495" y="300" text-anchor="middle" font-size="12" class="t-muted">422 insufficient_funds</text>
+      <text x="705" y="300" text-anchor="middle" font-size="12" class="t-muted">503 on lock_timeout</text>
+      <text x="495" y="345" text-anchor="middle" font-size="13">handler → service → domain ← repository</text>
+      <text x="495" y="366" text-anchor="middle" font-size="12" class="t-muted">the service depends on interfaces; Postgres implements them</text>
+
+      <!-- animated packets -->
+      <g class="anim">
+        <circle r="7" class="f-credit"><animateMotion dur="3.2s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"><mpath href="#pathWrite"/></animateMotion></circle>
+        <circle r="7" class="f-credit" opacity=".55"><animateMotion dur="3.2s" begin="1.6s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"><mpath href="#pathWrite"/></animateMotion></circle>
+        <circle r="6" class="f-read"><animateMotion dur="2.2s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.75;1" calcMode="linear"><mpath href="#pathRead"/></animateMotion></circle>
+        <circle r="6" class="f-idem"><animateMotion dur="4.5s" begin="1s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.6;1" calcMode="linear"><mpath href="#pathReplay"/></animateMotion></circle>
+      </g>
+    </svg>
+  </div>
+</section>
+
+<!-- TRANSACTION -->
+<section id="tx">
+  <span class="eyebrow">One transaction</span>
+  <h2>Everything that must agree commits together</h2>
+  <p>The idempotency record, both balance changes, both ledger legs and the status change share a single <code>READ COMMITTED</code> transaction. There are no external calls inside it, so there is no half-done state to recover. The wallet locks are taken before any insert that references a wallet.</p>
+  <div class="controls">
+    <button id="txToggle" type="button" aria-pressed="true">Pause</button>
+    <button id="txNext" type="button">Next step</button>
+    <span class="note">The wallet rows stay locked from step 2 until COMMIT, so the time in between sets throughput for a hot wallet.</span>
+  </div>
+  <ol class="steps" id="txSteps">
+    <li><div><b>Claim the idempotency key</b><code>INSERT INTO idempotency_records (key, request_hash) … ON CONFLICT DO NOTHING</code><span class="note">0 rows means the key already exists: replay the stored response, or return 422 if the hash differs.</span></div><span class="tag idem">IDEMPOTENCY</span></li>
+    <li><div><b>Lock the lower wallet id, then the higher</b><code>SELECT … FROM wallets WHERE id = $low  FOR NO KEY UPDATE;
+SELECT … FROM wallets WHERE id = $high FOR NO KEY UPDATE;</code></div><span class="tag lock">LOCK · FIXED ORDER</span></li>
+    <li><div><b>Insert the transfer as PENDING</b><code>INSERT INTO transfers (…, status) VALUES (…, 'PENDING')</code><span class="note">The FK check takes FOR KEY SHARE on both wallets. That never conflicts with our NO KEY UPDATE.</span></div><span class="tag db">TRANSFER</span></li>
+    <li><div><b>Check domain rules</b><code>same currency · not SYSTEM · balance ≥ amount</code><span class="note">If the check fails, set status = 'FAILED', store the 422 and commit. No ledger rows are written.</span></div><span class="tag db">DOMAIN</span></li>
+    <li><div><b>Move the money</b><code>UPDATE wallets SET balance = balance - $amt …  -- CHECK (balance ≥ 0) backstop
+UPDATE wallets SET balance = balance + $amt …</code></div><span class="tag lock">BALANCES</span></li>
+    <li><div><b>Write both ledger legs</b><code>INSERT INTO ledger_entries (DEBIT from, balance_after), (CREDIT to, balance_after)</code></div><span class="tag ledger">LEDGER</span></li>
+    <li><div><b>Guarded status change and stored response</b><code>UPDATE transfers SET status='PROCESSED' WHERE id=$1 AND status='PENDING';
+UPDATE idempotency_records SET response_status, response_body, transfer_id …</code></div><span class="tag idem">RESULT</span></li>
+    <li><div><b>COMMIT</b><code>deferred trigger: 2 legs · equal · on the right wallets · else ROLLBACK</code><span class="note">If the response is lost after this, a retry with the same key replays it from step 1.</span></div><span class="tag ledger">COMMIT</span></li>
+  </ol>
+</section>
+
+<!-- CONCURRENCY -->
+<section id="concurrency">
+  <span class="eyebrow">Concurrency</span>
+  <h2>Two races, and how each one resolves</h2>
+  <div class="two">
+    <div class="card">
+      <h3>Same key, sent twice at once</h3>
+      <p class="note">B's insert on the key's primary key waits until A commits. B then sees the conflict and replays A's stored response. Exactly one transfer is created, without an IN_PROGRESS state.</p>
+      <div class="plate narrow" style="padding:10px">
+        <svg viewBox="0 0 560 230" role="img" aria-label="Timeline: request B waits on the idempotency key until request A commits, then replays">
+          <text x="10" y="60" font-weight="600" font-size="13">Req A</text>
+          <text x="10" y="150" font-weight="600" font-size="13">Req B</text>
+          <rect class="lane" x="70" y="40" width="480" height="34" rx="6"/>
+          <rect class="lane" x="70" y="130" width="480" height="34" rx="6"/>
+          <rect x="76" y="45" width="70" height="24" rx="4" class="f-idem"/><text x="111" y="61" text-anchor="middle" font-size="11" style="fill:var(--surface)">claim key</text>
+          <rect x="150" y="45" width="190" height="24" rx="4" class="f-credit"/><text x="245" y="61" text-anchor="middle" font-size="11" style="fill:var(--surface)">lock · move money · ledger</text>
+          <rect x="344" y="45" width="56" height="24" rx="4" class="f-ok"/><text x="372" y="61" text-anchor="middle" font-size="11" style="fill:var(--surface)">COMMIT</text>
+          <rect x="96" y="135" width="250" height="24" rx="4" class="s-debit-soft" stroke="var(--debit)" stroke-dasharray="4 3"/>
+          <text x="221" y="151" text-anchor="middle" font-size="11">waits on the key's primary key</text>
+          <rect x="406" y="135" width="140" height="24" rx="4" class="f-idem"/><text x="476" y="151" text-anchor="middle" font-size="11" style="fill:var(--surface)">conflict → replay</text>
+          <path d="M372 74 V128" class="wire-lock" stroke-dasharray="4 3"/>
+          <text x="380" y="104" font-size="11" class="t-muted">releases</text>
+          <line x1="70" y1="196" x2="550" y2="196" class="wire"/>
+          <text x="70" y="216" font-size="11" class="t-muted">time →</text>
+          <line class="anim-line" x1="70" y1="34" x2="70" y2="170" stroke="var(--fg)" stroke-width="1.5" opacity=".5">
+            <animate attributeName="x1" values="70;550" dur="5s" repeatCount="indefinite"/>
+            <animate attributeName="x2" values="70;550" dur="5s" repeatCount="indefinite"/>
+          </line>
+        </svg>
+      </div>
+      <p class="caption">Tests C6–C8: 50 goroutines with one key → 1 transfer, 2 ledger rows, 50 identical responses.</p>
+    </div>
+
+    <div class="card">
+      <h3>Opposite transfers: A→C and C→A</h3>
+      <p class="note">The hidden FK lock, reproduced on Postgres 17.12. Inserting first and then taking FOR UPDATE deadlocks. Locking first with FOR NO KEY UPDATE doesn't.</p>
+      <div class="plate narrow" style="padding:10px">
+        <svg viewBox="0 0 560 300" role="img" aria-label="Deadlock comparison between insert-first with FOR UPDATE and lock-first with FOR NO KEY UPDATE">
+          <text x="10" y="22" class="verdict bad" style="fill:var(--fail)" font-size="12" font-weight="600">INSERT FIRST + FOR UPDATE · deadlock</text>
+          <rect x="10" y="34" width="250" height="44" rx="6" class="s-fail-soft"/>
+          <text x="20" y="52" font-size="11">X: insert → KEY SHARE on A, C</text>
+          <text x="20" y="69" font-size="11">X: A FOR UPDATE → waits for Y</text>
+          <rect x="300" y="34" width="250" height="44" rx="6" class="s-fail-soft"/>
+          <text x="310" y="52" font-size="11">Y: insert → KEY SHARE on C, A</text>
+          <text x="310" y="69" font-size="11">Y: A FOR UPDATE → waits for X</text>
+          <path d="M260 50 C280 40 280 40 300 50" class="wire-fail pulse" marker-end="url(#arrF)"/>
+          <path d="M300 66 C280 78 280 78 260 66" class="wire-fail pulse" marker-end="url(#arrF)"/>
+          <text x="280" y="102" text-anchor="middle" font-size="12" font-weight="600" style="fill:var(--fail)">ERROR: deadlock detected (40P01)</text>
+
+          <text x="10" y="150" font-size="12" font-weight="600" style="fill:var(--ok)">LOCK FIRST + FOR NO KEY UPDATE · serialises</text>
+          <rect x="10" y="162" width="540" height="34" rx="6" class="s-credit-soft"/>
+          <text x="20" y="184" font-size="11">X: lock A, lock C (id order) → insert → move → COMMIT</text>
+          <rect x="10" y="204" width="540" height="34" rx="6" class="lane"/>
+          <text x="20" y="226" font-size="11">Y: lock A → waits briefly for X → then lock C → insert → COMMIT</text>
+          <text x="10" y="270" font-size="11" class="t-muted">Rule: never update wallets.id or wallets.currency. Changing a key would take FOR UPDATE again.</text>
+          <defs>
+            <marker id="arrF" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="f-fail"/></marker>
+          </defs>
+        </svg>
+      </div>
+      <p class="caption">Tests C4, C5, C5b. C5b includes a negative control that must deadlock, so the test can't go blind.</p>
+    </div>
+  </div>
+</section>
+
+<!-- STATE + SCHEMA -->
+<section id="model">
+  <span class="eyebrow">Data model</span>
+  <h2>States and tables</h2>
+  <div class="two">
+    <div class="card">
+      <h3>Transfer state machine</h3>
+      <p class="note">Every transition happens inside one transaction, so other sessions never see PENDING. After COMMIT a transfer is PROCESSED or FAILED. If anything fails before COMMIT, the PENDING row rolls back with the rest, so nothing can be left stuck.</p>
+      <div class="plate narrow" style="padding:10px">
+        <svg viewBox="0 0 560 220" role="img" aria-label="PENDING can move to PROCESSED or FAILED; all other transitions are rejected">
+          <defs>
+            <marker id="arrOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="f-ok"/></marker>
+            <marker id="arrNo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" class="f-fail"/></marker>
+          </defs>
+          <rect x="30" y="85" width="130" height="50" rx="25" class="s-debit-soft" stroke="var(--debit)"/>
+          <text x="95" y="115" text-anchor="middle" font-weight="600" class="t-mono" font-size="13">PENDING</text>
+          <rect x="390" y="20" width="140" height="50" rx="25" class="s-credit-soft" stroke="var(--credit)"/>
+          <text x="460" y="50" text-anchor="middle" font-weight="600" class="t-mono" font-size="13">PROCESSED</text>
+          <rect x="390" y="150" width="140" height="50" rx="25" class="s-fail-soft" stroke="var(--fail)"/>
+          <text x="460" y="180" text-anchor="middle" font-weight="600" class="t-mono" font-size="13">FAILED</text>
+          <path d="M160 100 C260 60 300 45 388 45" fill="none" stroke="var(--ok)" stroke-width="2.5" marker-end="url(#arrOk)"/>
+          <path d="M160 120 C260 160 300 175 388 175" fill="none" stroke="var(--ok)" stroke-width="2.5" marker-end="url(#arrOk)"/>
+          <text x="250" y="58" text-anchor="middle" font-size="11" class="t-muted">2 legs posted</text>
+          <text x="250" y="186" text-anchor="middle" font-size="11" class="t-muted">insufficient funds</text>
+          <path d="M460 72 V146" fill="none" stroke="var(--fail)" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#arrNo)"/>
+          <text x="470" y="112" font-size="12" font-weight="600" style="fill:var(--fail)">✕ rejected</text>
+          <text x="30" y="212" font-size="11" class="t-muted">Guarded in the domain code and by a DB trigger, plus WHERE status='PENDING'.</text>
+        </svg>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Schema at a glance</h3>
+      <div class="plate narrow" style="padding:10px">
+        <svg viewBox="0 0 560 250" role="img" aria-label="Entity relationship: wallets, transfers, ledger_entries, idempotency_records">
+          <rect x="10" y="20" width="160" height="110" rx="8" class="s-debit-soft"/>
+          <text x="20" y="42" font-weight="600" font-size="13">wallets</text>
+          <text x="20" y="62" class="t-mono" font-size="10.5">id TEXT PK</text>
+          <text x="20" y="78" class="t-mono" font-size="10.5">kind USER|SYSTEM</text>
+          <text x="20" y="94" class="t-mono" font-size="10.5">currency · balance</text>
+          <text x="20" y="110" class="t-mono t-muted" font-size="10">CHECK balance ≥ 0</text>
+
+          <rect x="210" y="20" width="160" height="130" rx="8" class="box-sunk"/>
+          <text x="220" y="42" font-weight="600" font-size="13">transfers</text>
+          <text x="220" y="62" class="t-mono" font-size="10.5">id UUID PK</text>
+          <text x="220" y="78" class="t-mono" font-size="10.5">idempotency_key UQ</text>
+          <text x="220" y="94" class="t-mono" font-size="10.5">from · to · amount</text>
+          <text x="220" y="110" class="t-mono" font-size="10.5">status · metadata</text>
+          <text x="220" y="126" class="t-mono t-muted" font-size="10">FK (wallet, currency)</text>
+
+          <rect x="410" y="20" width="140" height="120" rx="8" class="s-credit-soft"/>
+          <text x="420" y="42" font-weight="600" font-size="13">ledger_entries</text>
+          <text x="420" y="62" class="t-mono" font-size="10.5">transfer_id FK</text>
+          <text x="420" y="78" class="t-mono" font-size="10.5">wallet_id FK</text>
+          <text x="420" y="94" class="t-mono" font-size="10.5">DEBIT|CREDIT</text>
+          <text x="420" y="110" class="t-mono" font-size="10.5">balance_after</text>
+          <text x="420" y="126" class="t-mono t-muted" font-size="10">append-only</text>
+
+          <rect x="210" y="180" width="200" height="60" rx="8" class="s-idem-soft"/>
+          <text x="220" y="202" font-weight="600" font-size="13">idempotency_records</text>
+          <text x="220" y="222" class="t-mono" font-size="10.5">key PK · request_hash · response</text>
+
+          <path d="M170 75 H208" class="wire" marker-end="url(#arrG)"/>
+          <path d="M370 80 H408" class="wire" marker-end="url(#arrG)"/>
+          <path d="M310 178 V152" class="wire" marker-end="url(#arrG)"/>
+          <path d="M480 140 C480 165 120 165 90 132" class="wire" marker-end="url(#arrG)"/>
+          <defs><marker id="arrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--muted)"/></marker></defs>
+        </svg>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- LOAD -->
+<section id="load">
+  <span class="eyebrow">Load</span>
+  <h2>What we sized it for</h2>
+  <p>These are design assumptions, not measurements. The load tests and metrics will replace them with real numbers. They show what we optimised for, and which limit we expect to hit first.</p>
+  <div class="stats">
+    <div class="stat"><b>~23 TPS</b><span>Average writes. Assumes 2M transfers a day ÷ 86,400 s.</span></div>
+    <div class="stat"><b>250 TPS</b><span>Assumed peak, 10× the average. Design headroom is about 1,000 TPS.</span></div>
+    <div class="stat"><b>~2,500 RPS</b><span>Balance reads at peak, assuming 10 reads per write.</span></div>
+    <div class="stat"><b>100 TPS</b><span>Assumed busiest single wallet, e.g. a merchant or payout wallet.</span></div>
+    <div class="stat"><b>p99 &lt; 100 ms</b><span>Target for POST /transfers. GET /wallets/{id} target: p99 &lt; 20 ms.</span></div>
+    <div class="stat"><b>~2 KB</b><span>Per transfer, including both legs, the idempotency row and indexes. About 4 GB a day at 2M a day.</span></div>
+  </div>
+
+  <div class="calc" id="calc">
+    <div class="fields">
+      <h3>Back-of-envelope capacity</h3>
+      <p class="note">One wallet's transfers run one at a time, so its ceiling is about 1 ÷ lock hold time. Total throughput follows Little's law: connections ÷ transaction time, capped by what one Postgres primary can commit.</p>
+      <label class="field" for="inStmts">Statements while the lock is held<input id="inStmts" type="number" min="1" max="20" step="1" value="7"></label>
+      <label class="field" for="inRtt">App↔DB round trip (ms)<input id="inRtt" type="number" min="0.05" max="10" step="0.05" value="0.4"></label>
+      <label class="field" for="inCommit">COMMIT + WAL fsync (ms)<input id="inCommit" type="number" min="0.1" max="20" step="0.1" value="1"></label>
+      <label class="field" for="inConns">DB connections (pool × instances)<input id="inConns" type="number" min="1" max="500" step="1" value="40"></label>
+      <label class="field" for="inDbCap">Primary commit capacity (TPS)<input id="inDbCap" type="number" min="100" max="50000" step="100" value="2000"></label>
+      <p class="note">7 statements run between the first lock and COMMIT. Batching them with <code>pgx.Batch</code> cuts the round trips to about 2, which is the first optimisation to try if a hot wallet saturates.</p>
+    </div>
+    <div class="bars" aria-live="polite">
+      <div class="bar"><div class="lbl"><span>Lock hold time</span><b id="oHold">—</b></div></div>
+      <div class="bar"><div class="lbl"><span>Busiest wallet ceiling vs 100 TPS target</span><b id="oHot">—</b></div><div class="track"><div class="fill" id="bHot" style="background:var(--debit)"></div><div class="target" id="tHot"></div></div></div>
+      <div class="bar"><div class="lbl"><span>Pool limit (Little's law)</span><b id="oPool">—</b></div><div class="track"><div class="fill" id="bPool" style="background:var(--read)"></div><div class="target" id="tPool"></div></div></div>
+      <div class="bar"><div class="lbl"><span>System ceiling vs 250 TPS peak</span><b id="oSys">—</b></div><div class="track"><div class="fill" id="bSys" style="background:var(--credit)"></div><div class="target" id="tSys"></div></div></div>
+      <p class="note" id="oVerdict"></p>
+      <p class="note">The black tick marks each target. Bars share one scale per row, from 0 up to the larger of the value and its target ×1.25.</p>
+    </div>
+  </div>
+</section>
+
+<!-- WHY -->
+<section id="why">
+  <span class="eyebrow">Decisions</span>
+  <h2>Why this design, and what we passed on</h2>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Concern</th><th>Chosen</th><th>Why</th><th>Alternatives considered</th></tr></thead>
+      <tbody>
+        <tr><td>Transaction shape</td><td>One synchronous transaction</td><td>No external calls, so atomicity costs nothing and there's no recovery job.</td><td>Async PENDING with a worker, which real payment rails need</td></tr>
+        <tr><td>Concurrency</td><td>Ordered <code>FOR NO KEY UPDATE</code></td><td>Predictable on hot wallets, needs no retry storms, and doesn't block FK checks.</td><td>Optimistic version column (breaks down on hot wallets), SERIALIZABLE (correct, but leans on retries)</td></tr>
+        <tr><td>Balance</td><td>Stored, plus a ledger audit</td><td>Reads are O(1), and a DB CHECK stops overdraft.</td><td>Derived from SUM over the ledger (slow, and still needs a lock)</td></tr>
+        <tr><td>Idempotency</td><td>DB table, same transaction</td><td>Survives restarts, and a concurrent duplicate waits on the primary key.</td><td>Redis (not atomic with the DB), key only on transfers (can't store failures)</td></tr>
+        <tr><td>Fingerprint</td><td>SHA-256 of parsed fields, metadata included</td><td>Whitespace and key order don't matter, and changed metadata is caught.</td><td>Hashing the raw body (whitespace breaks it), excluding metadata (silent loss)</td></tr>
+        <tr><td>Funding</td><td>SYSTEM wallet</td><td>The ledger sums to zero with no exceptions.</td><td>Seeded balances (breaks the invariant)</td></tr>
+        <tr><td>Caching</td><td>None in v1</td><td>A PK read is faster than the hop to a cache, and nothing can drift.</td><td>Redis display cache (step 1 when reads grow, never used for the funds check)</td></tr>
+        <tr><td>Testing</td><td>Real Postgres via testcontainers</td><td>Mocks hide concurrency bugs, and <code>-race</code> doesn't catch double spend.</td><td>docker compose with a DSN env var</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ASSUMPTIONS -->
+<section id="assumptions">
+  <span class="eyebrow">Assumptions</span>
+  <h2>What we assumed, and what is out of scope</h2>
+  <div class="cols">
+    <div class="card">
+      <h3>Assumed</h3>
+      <ul>
+        <li>Amounts are integers in minor units (<code>BIGINT</code>). No floats.</li>
+        <li>Each wallet has one currency, and there's no FX.</li>
+        <li>Wallets already exist. Money enters only from the SYSTEM wallet.</li>
+        <li>No auth. Idempotency keys are global and kept forever.</li>
+        <li>The API is synchronous: the response is the final state.</li>
+        <li>Insufficient funds is stored and replays the same result. Validation errors aren't stored.</li>
+        <li>One Postgres primary in one region. The app runs as stateless replicas.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Out of scope</h3>
+      <ul>
+        <li>External rails, settlement, bank reconciliation</li>
+        <li>KYC / AML, fees, limits, holds, refunds (a refund would be a new compensating transfer)</li>
+        <li>Multi-currency and FX</li>
+        <li>Sharding hot wallets into sub-accounts</li>
+        <li>Outbox and event streaming to downstream systems</li>
+        <li>Idempotency key TTL and the sweeper that would expire keys</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Things we watched for</h3>
+      <ul>
+        <li>Hidden FK <code>KEY SHARE</code> locks. This is why wallets are locked first.</li>
+        <li>Hot-row bloat: <code>wallets</code> is updated constantly, so we set <code>fillfactor≈80</code> to allow HOT updates (balance isn't indexed).</li>
+        <li>MultiXact growth when many inserts share-lock one busy wallet.</li>
+        <li>A lost response after commit is covered by the replay.</li>
+        <li><code>lock_timeout</code> returns a 503 instead of letting a request hang behind a hot wallet.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- MONITOR -->
+<section id="monitor">
+  <span class="eyebrow">Monitoring</span>
+  <h2>How we'll find the real limits</h2>
+  <p>The thresholds below are starting guesses. A load test sets the baseline, and the alerts are tuned from there.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>Signal</th><th>Why it matters</th><th>Initial alert</th></tr></thead>
+      <tbody>
+        <tr><td><code>transfer_duration_seconds</code> by outcome</td><td>User-facing latency</td><td class="num">p99 &gt; 250 ms for 5 min</td></tr>
+        <tr><td>Wallet lock wait time</td><td>The first sign of a hot wallet</td><td class="num">p99 &gt; 50 ms</td></tr>
+        <tr><td>pgxpool acquire wait and utilisation</td><td>The pool runs out before Postgres does</td><td class="num">wait p99 &gt; 10 ms · util &gt; 80%</td></tr>
+        <tr><td><code>tx_retries_total</code> by SQLSTATE</td><td>40P01 means a lock-order bug</td><td class="num">any 40P01 · 40001 &gt; 1%</td></tr>
+        <tr><td>503 rate</td><td>Lock timeouts or the DB is down</td><td class="num">&gt; 0.5% for 5 min</td></tr>
+        <tr><td><code>idempotent_replays_total</code></td><td>A spike means a client retry storm</td><td class="num">&gt; 3× baseline</td></tr>
+        <tr><td>Ledger audit job (the SQL invariants)</td><td>Money created or lost</td><td class="num">any violation pages someone</td></tr>
+        <tr><td>Postgres: TPS, WAL rate, MultiXact age, dead tuples on wallets</td><td>Capacity and bloat</td><td class="num">trend, not alert</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- STATUS -->
+<section id="status">
+  <span class="eyebrow">Where we are</span>
+  <h2>Design status</h2>
+  <div class="cols">
+    <div class="card"><span class="status done">COMMITTED</span><h3>Decided</h3><ul><li>Research and options · <code>00-research.md</code></li><li>Test strategy · <code>01-test-strategy.md</code></li><li>Schema, locking, API, fingerprint · <code>02-design.md</code></li></ul></div>
+    <div class="card"><span class="status prop">PROPOSED</span><h3>Waiting on approval</h3><ul><li>Package layout, with handler → service → domain ← repository</li><li>~33-commit plan with two red → green pairs</li><li>Migrations with goose, a <code>cmd/seed</code> command, the stdlib router</li></ul></div>
+  </div>
+</section>
+
+<footer>The source documents are in <code>docs/design/</code>. The numbers on this page are planning assumptions until the load tests replace them.</footer>
+</div>
+
+<script>
+(function(){
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Pause SVG SMIL animations for reduced motion
+  if (reduce) {
+    document.querySelectorAll('svg').forEach(function(s){ try { s.pauseAnimations(); } catch(e){} });
+  }
+
+  // Transaction stepper
+  var steps = Array.prototype.slice.call(document.querySelectorAll('#txSteps li'));
+  var i = 0, timer = null;
+  var toggle = document.getElementById('txToggle');
+  var next = document.getElementById('txNext');
+  function show(n){ steps.forEach(function(li, k){ li.classList.toggle('active', k === n); }); }
+  function advance(){ i = (i + 1) % steps.length; show(i); }
+  function play(){ stop(); timer = setInterval(advance, 1800); toggle.textContent = 'Pause'; toggle.setAttribute('aria-pressed','true'); }
+  function stop(){ if (timer) { clearInterval(timer); timer = null; } toggle.textContent = 'Play'; toggle.setAttribute('aria-pressed','false'); }
+  show(0);
+  if (reduce) { stop(); } else { play(); }
+  toggle.addEventListener('click', function(){ timer ? stop() : play(); });
+  next.addEventListener('click', function(){ stop(); advance(); });
+
+  // Capacity calculator
+  function num(id){ var v = parseFloat(document.getElementById(id).value); return isFinite(v) && v > 0 ? v : 0; }
+  function fmt(n){ return n >= 1000 ? Math.round(n).toLocaleString('en-US') : (n >= 100 ? Math.round(n) : n.toFixed(1)); }
+  function setBar(fillId, tickId, value, target){
+    var max = Math.max(value, target) * 1.25 || 1;
+    document.getElementById(fillId).style.width = (value / max * 100) + '%';
+    document.getElementById(tickId).style.left = 'calc(' + (target / max * 100) + '% - 1px)';
+  }
+  function calc(){
+    var stmts = num('inStmts'), rtt = num('inRtt'), commit = num('inCommit'), conns = num('inConns'), dbCap = num('inDbCap');
+    var hold = stmts * rtt + commit;                 // ms the wallet rows stay locked
+    var txTime = hold + 3 * rtt;                     // + BEGIN, idempotency claim, first lock round trip
+    var hot = hold > 0 ? 1000 / hold : 0;            // per-wallet serial ceiling
+    var pool = txTime > 0 ? conns * 1000 / txTime : 0;
+    var sys = Math.min(pool, dbCap);
+    document.getElementById('oHold').textContent = hold.toFixed(2) + ' ms';
+    document.getElementById('oHot').textContent = fmt(hot) + ' TPS';
+    document.getElementById('oPool').textContent = fmt(pool) + ' TPS';
+    document.getElementById('oSys').textContent = fmt(sys) + ' TPS';
+    setBar('bHot','tHot', hot, 100);
+    setBar('bPool','tPool', pool, 250);
+    setBar('bSys','tSys', sys, 250);
+    var v = [];
+    v.push(hot >= 100 ? 'The busiest wallet fits with ' + (hot/100).toFixed(1) + '× headroom.' : 'The busiest wallet saturates. Batch the statements or split the wallet into sub-accounts.');
+    v.push(sys >= 250 ? 'System peak fits with ' + (sys/250).toFixed(1) + '× headroom.' : 'System peak doesn\'t fit. Add connections or a bigger primary.');
+    v.push(pool < dbCap ? 'The connection pool is the limit, before Postgres.' : 'Postgres commit capacity is the limit, before the pool.');
+    document.getElementById('oVerdict').textContent = v.join(' ');
+  }
+  ['inStmts','inRtt','inCommit','inConns','inDbCap'].forEach(function(id){ document.getElementById(id).addEventListener('input', calc); });
+  calc();
+})();
+</script>
