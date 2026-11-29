@@ -73,6 +73,12 @@ func TestGetEndpoints_Errors(t *testing.T) {
 		{"system wallet is internal", "GET", "/wallets/system_usd", 404, api.CodeWalletNotFound},
 		{"unknown transfer", "GET", "/transfers/00000000-0000-0000-0000-000000000000", 404, api.CodeTransferNotFound},
 		{"malformed transfer id", "GET", "/transfers/not-a-uuid", 404, api.CodeTransferNotFound},
+		// Postgres text cannot hold NUL or invalid UTF-8; these used to reach the
+		// database and come back as 500.
+		{"NUL in a wallet id", "GET", "/wallets/a%00", 404, api.CodeWalletNotFound},
+		{"invalid UTF-8 in a wallet id", "GET", "/wallets/%FF", 404, api.CodeWalletNotFound},
+		{"NUL in a transfer id", "GET", "/transfers/%00", 404, api.CodeTransferNotFound},
+		{"invalid UTF-8 in a transfer id", "GET", "/transfers/%FF", 404, api.CodeTransferNotFound},
 		{"POST to a wallet", "POST", "/wallets/a", 405, api.CodeMethodNotAllowed},
 		{"DELETE a transfer", "DELETE", "/transfers/00000000-0000-0000-0000-000000000000", 405, api.CodeMethodNotAllowed},
 	}
