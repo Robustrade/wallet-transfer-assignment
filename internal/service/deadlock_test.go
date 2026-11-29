@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,9 +94,17 @@ func TestDeadlock_HiddenForeignKeyLock(t *testing.T) {
 			e.createWallet(t, "c", 0)
 			errs := make([]error, 2)
 			pairs := [][2]domain.WalletID{{"a", "c"}, {"c", "a"}}
+			// Insert-first: both inserts must be done before either locks, or
+			// there is nothing to deadlock on. A barrier guarantees it; a sleep
+			// only made it likely. Lock-first: the second worker blocks on the
+			// first one's lock by design, so it never reaches a barrier.
+			afterFirst := func() error { time.Sleep(100 * time.Millisecond); return nil }
+			if tt.insertFirst {
+				afterFirst = newBarrier(2, 10*time.Second)
+			}
 			race(2, func(i int) {
 				errs[i] = lockAndInsert(context.Background(), e.db, fmt.Sprintf("fk-%d", i),
-					pairs[i][0], pairs[i][1], tt.insertFirst, tt.lockClause)
+					pairs[i][0], pairs[i][1], tt.insertFirst, tt.lockClause, afterFirst)
 			})
 
 			deadlocked := false
@@ -117,9 +126,8 @@ func TestDeadlock_HiddenForeignKeyLock(t *testing.T) {
 }
 
 // lockAndInsert performs only the locking part of a transfer, in the
-// chosen order, then rolls back. The sleep makes both transactions finish
-// their first step before either starts the second.
-func lockAndInsert(ctx context.Context, db *pgxpool.Pool, key string, from, to domain.WalletID, insertFirst bool, lockClause string) error {
+// chosen order, then rolls back. afterFirst runs between the two steps.
+func lockAndInsert(ctx context.Context, db *pgxpool.Pool, key string, from, to domain.WalletID, insertFirst bool, lockClause string, afterFirst func() error) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return err
@@ -150,6 +158,26 @@ func lockAndInsert(ctx context.Context, db *pgxpool.Pool, key string, from, to d
 	if err := first(); err != nil {
 		return err
 	}
-	time.Sleep(100 * time.Millisecond)
+	if err := afterFirst(); err != nil {
+		return err
+	}
 	return second()
+}
+
+// newBarrier returns a func that blocks until n callers have reached it,
+// or fails after timeout so a stuck worker cannot hang the test.
+func newBarrier(n int, timeout time.Duration) func() error {
+	var arrived atomic.Int32
+	all := make(chan struct{})
+	return func() error {
+		if int(arrived.Add(1)) == n {
+			close(all)
+		}
+		select {
+		case <-all:
+			return nil
+		case <-time.After(timeout):
+			return fmt.Errorf("barrier: only %d of %d workers arrived", arrived.Load(), n)
+		}
+	}
 }
