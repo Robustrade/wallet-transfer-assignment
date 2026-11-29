@@ -171,6 +171,42 @@ func TestWithinTx_LockTimeoutIsUnavailable(t *testing.T) {
 	}
 }
 
+// A panic inside the unit of work must still roll back, or the connection
+// stays checked out holding its row locks and every later transfer on
+// those wallets blocks until the lock timeout.
+func TestWithinTx_RollsBackWhenFnPanics(t *testing.T) {
+	db := testdb.New(t, testdb.WithRuntimeParam("lock_timeout", "500ms"))
+	store := postgres.NewStore(db)
+	ctx := context.Background()
+	if _, err := db.Exec(ctx, `INSERT INTO wallets (id, currency) VALUES ('w', 'USD')`); err != nil {
+		t.Fatal(err)
+	}
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected the panic to propagate")
+			}
+		}()
+		_ = store.WithinTx(ctx, func(ctx context.Context, tx *postgres.Tx) error {
+			if err := tx.Exec(ctx, `SELECT 1 FROM wallets WHERE id = 'w' FOR NO KEY UPDATE`); err != nil {
+				return err
+			}
+			panic("bug inside a transfer")
+		})
+	}()
+
+	err := store.WithinTx(ctx, func(ctx context.Context, tx *postgres.Tx) error {
+		return tx.Exec(ctx, `SELECT 1 FROM wallets WHERE id = 'w' FOR NO KEY UPDATE`)
+	})
+	if err != nil {
+		t.Fatalf("wallet still locked after a panicking transaction: %v", err)
+	}
+	if n := db.Stat().AcquiredConns(); n != 0 {
+		t.Fatalf("%d connections still checked out after the panic", n)
+	}
+}
+
 func TestWithinTx_CancelledContext(t *testing.T) {
 	db := testdb.New(t)
 	store := postgres.NewStore(db)

@@ -92,12 +92,11 @@ func (s *Store) runOnce(ctx context.Context, fn func(ctx context.Context, tx *Tx
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			// The request context may already be canceled; rollback must still run.
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-		}
-	}()
+	// Always roll back on the way out: after a successful Commit it is a
+	// no-op, and it is the only thing that runs if fn panics. Without it a
+	// panic would leak the connection with its row locks still held. The
+	// request context may already be canceled, so rollback ignores it.
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	if err = fn(ctx, &Tx{tx: tx}); err != nil {
 		return err
 	}
