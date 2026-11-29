@@ -101,6 +101,7 @@ func TestDecode_RejectsBadInput(t *testing.T) {
 		{"metadata with a number value", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"n":1}}`, 400, domain.CodeInvalidMetadata},
 		{"metadata nested", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"n":{"x":"y"}}}`, 400, domain.CodeInvalidMetadata},
 		{"metadata as array", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":["x"]}`, 400, domain.CodeInvalidMetadata},
+		{"metadata value null", `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"note":null}}`, 400, domain.CodeInvalidMetadata},
 		{"body over 1 MB", `{"idempotencyKey":"` + strings.Repeat("k", MaxBodyBytes) + `"}`, 413, api.CodePayloadTooLarge},
 	}
 	for _, tt := range tests {
@@ -174,5 +175,17 @@ func TestErrorProblem_Mapping(t *testing.T) {
 		if !strings.HasPrefix(p.Type, "urn:wallet-transfer:problem:") || p.Title == "" {
 			t.Errorf("problem %+v lacks type or title", p)
 		}
+	}
+}
+
+// A top-level "metadata": null means no metadata, the same as leaving the
+// field out. Only a null inside the object is rejected.
+func TestDecode_MetadataNullMeansNone(t *testing.T) {
+	req, err := decode(`{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":null}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Metadata != nil {
+		t.Fatalf("metadata = %v, want nil", req.Metadata)
 	}
 }

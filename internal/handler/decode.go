@@ -40,12 +40,12 @@ func badRequest(code, format string, args ...any) *requestError {
 // a JSON integer: encoding/json would accept "100" (a string) into a
 // json.Number and 1e2 or 100.0 into an int64-compatible float.
 type transferBody struct {
-	IdempotencyKey string            `json:"idempotencyKey"`
-	FromWalletID   string            `json:"fromWalletId"`
-	ToWalletID     string            `json:"toWalletId"`
-	Amount         json.RawMessage   `json:"amount"`
-	Currency       string            `json:"currency"`
-	Metadata       map[string]string `json:"metadata"`
+	IdempotencyKey string             `json:"idempotencyKey"`
+	FromWalletID   string             `json:"fromWalletId"`
+	ToWalletID     string             `json:"toWalletId"`
+	Amount         json.RawMessage    `json:"amount"`
+	Currency       string             `json:"currency"`
+	Metadata       map[string]*string `json:"metadata"` // *string so a null value is seen, not read as ""
 }
 
 var jsonInteger = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
@@ -85,13 +85,17 @@ func decodeTransferRequest(w http.ResponseWriter, r *http.Request) (domain.Trans
 	if err != nil {
 		return domain.TransferRequest{}, err
 	}
+	metadata, err := metadataValues(body.Metadata)
+	if err != nil {
+		return domain.TransferRequest{}, err
+	}
 	return domain.TransferRequest{
 		IdempotencyKey: key,
 		FromWalletID:   domain.WalletID(body.FromWalletID),
 		ToWalletID:     domain.WalletID(body.ToWalletID),
 		Amount:         amount,
 		Currency:       domain.Currency(body.Currency),
-		Metadata:       body.Metadata,
+		Metadata:       metadata,
 	}, nil
 }
 
@@ -179,4 +183,22 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n] + "..."
+}
+
+// metadataValues rejects null values inside metadata. encoding/json would
+// otherwise turn {"note":null} into {"note":""}, silently changing the
+// value and giving null and "" the same request fingerprint. A top-level
+// "metadata": null is still allowed and means no metadata.
+func metadataValues(m map[string]*string) (map[string]string, error) {
+	if m == nil {
+		return nil, nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if v == nil {
+			return nil, badRequest(domain.CodeInvalidMetadata, "metadata value for %q must be a string, not null", k)
+		}
+		out[k] = *v
+	}
+	return out, nil
 }
