@@ -235,6 +235,13 @@ func TestSchema_RejectsInvalidWrites(t *testing.T) {
 		{"idempotency key committed without a response",
 			[]string{`INSERT INTO idempotency_records (key, request_hash) VALUES ('k8', repeat('a', 64))`},
 			integrityViolation, "without a response"},
+		// A record must point at the transfer created under its own key (00007).
+		{"idempotency record pointing at another key's transfer",
+			[]string{pendingT2("b", "a", "10"),
+				`UPDATE transfers SET status = 'FAILED', failure_reason = 'insufficient_funds' WHERE id = '` + t2 + `'`,
+				`INSERT INTO idempotency_records (key, request_hash, response_status, response_body, transfer_id)
+				 VALUES ('k1', repeat('c', 64), 422, '{}', '` + t2 + `')`},
+			foreignKey, "idempotency_records_transfer_key_fk"},
 		{"two records pointing at one transfer",
 			[]string{`INSERT INTO idempotency_records (key, request_hash, response_status, response_body, transfer_id)
 			          VALUES ('other', repeat('b', 64), 201, '{}', '` + t1 + `')`},
@@ -286,6 +293,14 @@ func TestSchema_AllowsValidWrites(t *testing.T) {
 		{"idempotency key claimed and completed in one transaction", []string{
 			`INSERT INTO idempotency_records (key, request_hash) VALUES ('k9', repeat('a', 64))`,
 			`UPDATE idempotency_records SET response_status = 422, response_body = '{}' WHERE key = 'k9'`,
+		}},
+		// The service's own path: claim, create the transfer under the same
+		// key, complete the claim pointing at it.
+		{"idempotency key completed with its own transfer", []string{
+			`INSERT INTO idempotency_records (key, request_hash) VALUES ('k2', repeat('a', 64))`,
+			pendingT2("b", "a", "10"), // created under key k2
+			`UPDATE transfers SET status = 'FAILED', failure_reason = 'insufficient_funds' WHERE id = '` + t2 + `'`,
+			`UPDATE idempotency_records SET response_status = 422, response_body = '{}', transfer_id = '` + t2 + `' WHERE key = 'k2'`,
 		}},
 		{"failed transfer without entries", []string{
 			pendingT2("b", "a", "10"),
