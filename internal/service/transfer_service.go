@@ -24,11 +24,35 @@ type Result struct {
 // TransferService executes wallet transfers.
 type TransferService struct {
 	store Store
+	hooks Hooks
+}
+
+// Hooks let tests pause or fail a transfer at a precise point inside its
+// transaction, to widen race windows and inject faults. Production code
+// leaves them nil.
+type Hooks struct {
+	// AfterInsertTransfer runs once both wallets are locked and the PENDING
+	// transfer row exists, so the wallet row locks and the FK KEY SHARE
+	// locks are all held. A non-nil error aborts the attempt like any other
+	// error from inside the transaction (and may be retried).
+	AfterInsertTransfer func(ctx context.Context) error
+}
+
+// Option configures a TransferService.
+type Option func(*TransferService)
+
+// WithHooks installs test hooks.
+func WithHooks(h Hooks) Option {
+	return func(s *TransferService) { s.hooks = h }
 }
 
 // NewTransferService returns a service backed by store.
-func NewTransferService(store Store) *TransferService {
-	return &TransferService{store: store}
+func NewTransferService(store Store, opts ...Option) *TransferService {
+	s := &TransferService{store: store}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // CreateTransfer validates req and executes it in one transaction.
@@ -51,7 +75,7 @@ func (s *TransferService) run(ctx context.Context, req domain.TransferRequest, a
 	var res Result
 	err := s.store.WithinTx(ctx, func(ctx context.Context, uow UnitOfWork) error {
 		var err error
-		res, err = execute(ctx, uow, req, hash, allowSystem)
+		res, err = s.execute(ctx, uow, req, hash, allowSystem)
 		return err
 	})
 	if err != nil {
@@ -64,7 +88,7 @@ func (s *TransferService) run(ctx context.Context, req domain.TransferRequest, a
 // the design's (02-design §2.2): claim the key, lock both wallets, and
 // only then insert rows that reference them. SYSTEM wallets are allowed
 // only on the internal funding path.
-func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, hash string, allowSystem bool) (Result, error) {
+func (s *TransferService) execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, hash string, allowSystem bool) (Result, error) {
 	claimed, err := uow.ClaimIdempotencyKey(ctx, req.IdempotencyKey, hash)
 	if err != nil {
 		return Result{}, err
@@ -99,6 +123,11 @@ func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, ha
 	tr := domain.NewPendingTransfer(req.IdempotencyKey, from.ID, to.ID, amount, from.Currency, req.Metadata)
 	if err := uow.InsertTransfer(ctx, tr); err != nil {
 		return Result{}, err
+	}
+	if s.hooks.AfterInsertTransfer != nil {
+		if err := s.hooks.AfterInsertTransfer(ctx); err != nil {
+			return Result{}, err
+		}
 	}
 
 	var res Result
