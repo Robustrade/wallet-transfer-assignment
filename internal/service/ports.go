@@ -25,6 +25,7 @@ type UnitOfWork interface {
 	CompleteIdempotencyRecord(ctx context.Context, key string, status int, body []byte, transferID string) error
 
 	CreateWallet(ctx context.Context, id domain.WalletID, kind domain.WalletKind, currency domain.Currency) (*domain.Wallet, error)
+	GetWallet(ctx context.Context, id domain.WalletID) (*domain.Wallet, error) // plain read, no lock
 	LockWalletsForTransfer(ctx context.Context, from, to domain.WalletID) (*domain.Wallet, *domain.Wallet, error)
 	ApplyBalanceChanges(ctx context.Context, changes ...domain.BalanceChange) error
 

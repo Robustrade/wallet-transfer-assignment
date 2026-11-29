@@ -163,3 +163,17 @@ func (s *Store) GetWallet(ctx context.Context, id domain.WalletID) (*domain.Wall
 	}
 	return w, nil
 }
+
+// GetWallet reads a wallet inside the transaction, without locking it.
+// Reading on the transaction's own connection matters: a second pool
+// connection per request could starve the pool under load.
+func (t *Tx) GetWallet(ctx context.Context, id domain.WalletID) (*domain.Wallet, error) {
+	w, err := scanWallet(t.tx.QueryRow(ctx, `SELECT `+walletColumns+` FROM wallets WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: %s", domain.ErrWalletNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get wallet %s: %w", id, err)
+	}
+	return w, nil
+}

@@ -94,6 +94,13 @@ func (s *TransferService) execute(ctx context.Context, uow UnitOfWork, req domai
 		return Result{}, err
 	}
 	if !claimed {
+		if !allowSystem {
+			// A public request can match a stored funding fingerprint by
+			// copying it exactly. It must still be refused, not replayed.
+			if err := forbidSystemWallets(ctx, uow, req.FromWalletID, req.ToWalletID); err != nil {
+				return Result{}, err
+			}
+		}
 		return replay(ctx, uow, req.IdempotencyKey, hash)
 	}
 
@@ -194,4 +201,24 @@ func problemResult(status int, code, detail string, transfer *api.Transfer) (Res
 	p := api.NewProblem(status, code, detail)
 	p.Transfer = transfer
 	return jsonResult(status, p)
+}
+
+// forbidSystemWallets returns ErrSystemWalletForbidden if either wallet is
+// a SYSTEM wallet. It reads on the transaction's own connection without a
+// lock: a wallet's kind never changes (a database trigger guards it). It
+// runs only on replays; a new transfer checks the locked rows instead.
+func forbidSystemWallets(ctx context.Context, uow UnitOfWork, ids ...domain.WalletID) error {
+	for _, id := range ids {
+		w, err := uow.GetWallet(ctx, id)
+		if errors.Is(err, domain.ErrWalletNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if w.IsSystem() {
+			return domain.ErrSystemWalletForbidden
+		}
+	}
+	return nil
 }

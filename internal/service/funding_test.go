@@ -84,3 +84,28 @@ func TestCreateWallet_RejectsInvalidInput(t *testing.T) {
 		t.Fatal("invalid kind accepted")
 	}
 }
+
+// A public request that copies a funding request exactly (same key, the
+// SYSTEM wallet as source, the same amount and metadata) matches the
+// stored fingerprint. It must still get 403, not a replay of the internal
+// funding response.
+func TestCreateTransfer_DoesNotReplayAFundingRecord(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if _, err := e.svc.Fund(ctx, "seed-b", "b", 250); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.svc.CreateTransfer(ctx, domain.TransferRequest{
+		IdempotencyKey: "seed-b",
+		FromWalletID:   "system_usd",
+		ToWalletID:     "b",
+		Amount:         250,
+		Metadata:       map[string]string{"purpose": "funding"},
+	})
+	if !errors.Is(err, domain.ErrSystemWalletForbidden) {
+		t.Fatalf("error = %v, want ErrSystemWalletForbidden", err)
+	}
+	if e.balance(t, "b") != 250 {
+		t.Fatalf("b = %d, want 250", e.balance(t, "b"))
+	}
+}
