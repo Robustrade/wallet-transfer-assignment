@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"unicode"
@@ -15,7 +14,7 @@ const (
 	MaxMetadataKeys      = 20
 	MaxMetadataKeyLen    = 40
 	MaxMetadataValueLen  = 500
-	MaxMetadataBytes     = 4096 // encoded JSON size, same as the DB CHECK
+	MaxMetadataBytes     = 4096 // size as jsonb::text, exactly what the DB CHECK measures
 )
 
 // Validation error codes. The HTTP layer returns them unchanged as the
@@ -114,14 +113,45 @@ func validateMetadata(m map[string]string) error {
 			return invalid(CodeInvalidMetadata, "metadata value for %q must not contain NUL characters", k)
 		}
 	}
-	if len(m) > 0 {
-		encoded, err := json.Marshal(m)
-		if err != nil {
-			return invalid(CodeInvalidMetadata, "metadata cannot be encoded: %v", err)
-		}
-		if len(encoded) > MaxMetadataBytes {
-			return invalid(CodeInvalidMetadata, "metadata is %d bytes encoded, the limit is %d", len(encoded), MaxMetadataBytes)
-		}
+	if n := MetadataTextLen(m); n > MaxMetadataBytes {
+		return invalid(CodeInvalidMetadata, "metadata is %d bytes encoded, the limit is %d", n, MaxMetadataBytes)
 	}
 	return nil
+}
+
+// MetadataTextLen returns the size in bytes of m as PostgreSQL prints it
+// with jsonb::text, which is what the transfers_metadata_size CHECK
+// measures. That form differs from compact JSON: it has a space after
+// every colon and comma, and it escapes fewer characters than
+// encoding/json. Measuring the same way means a request that passes here
+// cannot fail the CHECK with a 500.
+func MetadataTextLen(m map[string]string) int {
+	n := 2 // {}
+	for k, v := range m {
+		n += pgJSONStringLen(k) + 2 + pgJSONStringLen(v) // "k": "v"
+	}
+	if len(m) > 1 {
+		n += 2 * (len(m) - 1) // ", " between pairs
+	}
+	return n
+}
+
+// pgJSONStringLen mirrors escape_json in PostgreSQL: quotes, a two-byte
+// escape for " \ \b \f \n \r \t, \u00XX for other control bytes, and every
+// other byte (including multi-byte UTF-8) unchanged.
+func pgJSONStringLen(s string) int {
+	n := 2
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+			n += 2
+		default:
+			if c < 0x20 {
+				n += 6
+			} else {
+				n++
+			}
+		}
+	}
+	return n
 }

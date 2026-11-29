@@ -63,6 +63,9 @@ func TestTransferRequest_Validate(t *testing.T) {
 		{"metadata over the byte limit", func(r *TransferRequest) { r.Metadata = bigMetadata }, CodeInvalidMetadata},
 		{"NUL in a metadata value", func(r *TransferRequest) { r.Metadata = map[string]string{"note": "a\x00b"} }, CodeInvalidMetadata},
 		{"newline in a metadata value is fine", func(r *TransferRequest) { r.Metadata = map[string]string{"note": "line 1\nline 2"} }, ""},
+		// Compact JSON is 4,089 bytes, but Postgres stores it as {"key00": "vvv...", ...},
+		// which is 4,104 bytes and over the DB CHECK. The app must measure the same way.
+		{"metadata over the limit only as Postgres prints it", func(r *TransferRequest) { r.Metadata = eightLongValues() }, CodeInvalidMetadata},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,4 +87,12 @@ func TestTransferRequest_Validate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func eightLongValues() map[string]string {
+	m := map[string]string{}
+	for i := range 8 {
+		m[fmt.Sprintf("key%02d", i)] = strings.Repeat("v", MaxMetadataValueLen)
+	}
+	return m
 }

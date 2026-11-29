@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -173,6 +174,7 @@ func TestPostTransfer_Errors(t *testing.T) {
 		{"wrong content type", "POST", "/transfers", transferBody, map[string]string{"Content-Type": "text/plain"}, 415, api.CodeUnsupportedMediaType},
 		{"NUL in a metadata value", "POST", "/transfers", `{"idempotencyKey":"k1","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"note":"a\u0000b"}}`, nil, 400, domain.CodeInvalidMetadata},
 		{"NUL in the idempotency key", "POST", "/transfers", `{"idempotencyKey":"k\u00001","fromWalletId":"a","toWalletId":"b","amount":1}`, nil, 400, domain.CodeInvalidIdempotencyKey},
+		{"metadata over the DB size limit", "POST", "/transfers", eightLongValuesBody(), nil, 400, domain.CodeInvalidMetadata},
 		{"wrong method", "GET", "/transfers", "", nil, 405, api.CodeMethodNotAllowed},
 		{"unknown path", "POST", "/transferz", transferBody, nil, 404, api.CodeNotFound},
 	}
@@ -234,4 +236,19 @@ func TestPostTransfer_DatabaseDownIs503(t *testing.T) {
 	if r.header.Get("Retry-After") == "" {
 		t.Fatal("503 must carry Retry-After")
 	}
+}
+
+// eightLongValuesBody passes every per-field metadata limit, and its compact
+// JSON fits in 4096 bytes, but Postgres's text form of it does not.
+func eightLongValuesBody() string {
+	var b strings.Builder
+	b.WriteString(`{"idempotencyKey":"k1","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{`)
+	for i := range 8 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `"key%02d":"%s"`, i, strings.Repeat("v", domain.MaxMetadataValueLen))
+	}
+	b.WriteString("}}")
+	return b.String()
 }

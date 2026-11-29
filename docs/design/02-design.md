@@ -73,7 +73,7 @@ CREATE INDEX transfers_to_wallet_created_idx   ON transfers (to_wallet_id,   cre
 ```
 
 **`metadata` rules**
-- A flat string→string object, validated by the app: ≤ 20 keys, key ≤ 40 chars, value ≤ 500 chars, **and ≤ 4096 bytes encoded in total**. The per-field limits alone allow about 11 KB, so the app checks the total too. A valid request can then never trip the DB `CHECK`, which stays as a backstop.
+- A flat string→string object, validated by the app: ≤ 20 keys, key ≤ 40 chars, value ≤ 500 chars, **and ≤ 4096 bytes in total, measured the way Postgres prints it (`jsonb::text`, with a space after each `:` and `,`)**. The per-field limits alone allow about 11 KB, so the app checks the total too, using the same measure as the DB `CHECK` (`domain.MetadataTextLen`, tested against Postgres). A valid request can then never trip the `CHECK`, which stays as a backstop.
 - **No business logic reads it.** Anything that affects money gets a real column.
 - It's **part of the idempotency fingerprint**: same key + different metadata returns 422.
 - It goes on `transfers` only, never on `ledger_entries`, which stays strict and immutable.
