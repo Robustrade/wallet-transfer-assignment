@@ -25,6 +25,7 @@ const (
 	CodeTransferNotFound       = "transfer_not_found"
 	CodeSystemWalletForbidden  = "system_wallet_forbidden"
 	CodeInvalidJSON            = "invalid_json"
+	CodeNotFound               = "not_found"
 	CodeMethodNotAllowed       = "method_not_allowed"
 	CodePayloadTooLarge        = "payload_too_large"
 	CodeUnsupportedMediaType   = "unsupported_media_type"
