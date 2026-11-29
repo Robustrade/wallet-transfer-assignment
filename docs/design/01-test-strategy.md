@@ -92,6 +92,7 @@ These are written as SQL so they check the database's real state, not the app's 
 | F5 | **Serialization or deadlock error surfaces** | A test hook forces a `40001` error once. | The `withTx` retry succeeds on the second attempt. Exactly one transfer is recorded. |
 | F6 | **Retry limit exhausted** | Force `40001` on every attempt. | The call errors after N attempts. Nothing is committed. |
 | F7 | **DB unavailable** | Point the pool at a dead port. | 503 with `Retry-After`. (A retry after recovery is not tested separately; it is the ordinary same-key path, covered by F1 and the idempotency tests.) |
+| F8 | **COMMIT acknowledgement lost** | A TCP proxy (`internal/testutil/faultproxy`) forwards the COMMIT to Postgres and drops its reply. | The service returns 503 (outcome unconfirmed), yet the transfer did commit. A retry with the same key replays that transfer: 201, `Idempotent-Replayed`, money moved once. |
 
 ---
 

@@ -14,6 +14,7 @@ import (
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/domain"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/repository/postgres"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/service"
+	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/faultproxy"
 	"github.com/manish-neemnarayan/wallet-transfer-assignment/internal/testutil/wait"
 )
 
@@ -203,5 +204,72 @@ func TestFault_DatabaseUnreachable(t *testing.T) {
 	_, err = svc.CreateTransfer(context.Background(), request("offline", "a", "b", 100))
 	if !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("error = %v, want ErrUnavailable", err)
+	}
+}
+
+// F8: the transfer commits, but the acknowledgement of COMMIT never reaches
+// the service (the network drops it). The service cannot know the outcome
+// and reports it as unconfirmed. A retry with the same key must then replay
+// the transfer that did commit, not run it again.
+func TestFault_CommitAcknowledgementLost(t *testing.T) {
+	e := newEnv(t)
+	proxied, proxy := faultproxy.Pool(t, e.db, 2)
+	// Arm the proxy inside the transaction, not before it: pgx opens it
+	// with "begin isolation level read committed", which also contains
+	// "commit". After the hook, the next statement with it is the COMMIT.
+	armed := make(chan (<-chan struct{}), 1)
+	svc := service.NewTransferService(postgres.ServiceStore{Store: postgres.NewStore(proxied)},
+		service.WithHooks(service.Hooks{AfterInsertTransfer: func(context.Context) error {
+			armed <- proxy.StallAfterClientSends("commit") // the server gets COMMIT; its reply is dropped
+			return nil
+		}}))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.CreateTransfer(ctx, request("lost-ack", "a", "b", 100))
+		done <- err
+	}()
+	commitSent := wait.For(t, armed, "the transfer to reach the hook")
+	wait.For(t, commitSent, "the COMMIT to be sent")
+	// Only once the commit is visible does the client give up, the way a
+	// request deadline would. Giving up earlier could interrupt COMMIT while
+	// its deferred checks run, which is a different fault (nothing commits).
+	deadline := time.Now().Add(wait.Timeout)
+	for e.count(t, `SELECT count(*) FROM transfers WHERE idempotency_key = 'lost-ack' AND status = 'PROCESSED'`) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the transfer never committed within %v", wait.Timeout)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	// Canceled here (the client stopped waiting); a request deadline would
+	// give ErrUnavailable. The HTTP layer answers both with the same 503,
+	// "the outcome is unconfirmed; retry with the same idempotency key".
+	if err := wait.For(t, done, "the transfer to give up"); !errors.Is(err, context.Canceled) && !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("error = %v, want an unconfirmed outcome (canceled or unavailable)", err)
+	}
+
+	// The commit did happen, even though the service could not confirm it.
+	if n := e.count(t, `SELECT count(*) FROM transfers WHERE idempotency_key = 'lost-ack' AND status = 'PROCESSED'`); n != 1 {
+		t.Fatalf("%d processed transfers, want 1: the test did not drop the reply after COMMIT", n)
+	}
+
+	// The client retries with the same key on a healthy connection.
+	healthy := service.NewTransferService(postgres.ServiceStore{Store: e.store})
+	res, err := healthy.CreateTransfer(context.Background(), request("lost-ack", "a", "b", 100))
+	if err != nil || res.Status != http.StatusCreated || !res.Replayed {
+		t.Fatalf("retry: %d replayed=%v err=%v, want a replayed 201", res.Status, res.Replayed, err)
+	}
+	var id string
+	if err := e.db.QueryRow(context.Background(), `SELECT id::text FROM transfers WHERE idempotency_key = 'lost-ack'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if tr := decodeTransfer(t, res.Body); tr.ID != id {
+		t.Fatalf("replayed transfer %s, want the one that committed (%s)", tr.ID, id)
+	}
+	if e.balance(t, "a") != 900 || e.balance(t, "b") != 100 {
+		t.Fatalf("a = %d, b = %d: money moved more than once", e.balance(t, "a"), e.balance(t, "b"))
 	}
 }
