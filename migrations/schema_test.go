@@ -230,6 +230,11 @@ func TestSchema_RejectsInvalidWrites(t *testing.T) {
 		{"malformed request hash",
 			[]string{`INSERT INTO idempotency_records (key, request_hash) VALUES ('k7', 'not-a-hash')`},
 			checkViolation, "idempotency_records_request_hash_check"},
+		// A claimed key committed without its response would strand every later
+		// retry of that key behind a 500.
+		{"idempotency key committed without a response",
+			[]string{`INSERT INTO idempotency_records (key, request_hash) VALUES ('k8', repeat('a', 64))`},
+			integrityViolation, "without a response"},
 		{"two records pointing at one transfer",
 			[]string{`INSERT INTO idempotency_records (key, request_hash, response_status, response_body, transfer_id)
 			          VALUES ('other', repeat('b', 64), 201, '{}', '` + t1 + `')`},
@@ -277,6 +282,10 @@ func TestSchema_AllowsValidWrites(t *testing.T) {
 			`INSERT INTO ledger_entries (transfer_id, wallet_id, direction, amount, currency, balance_after) VALUES
 			   ('` + t2 + `', 'a', 'DEBIT', 10, 'USD', 990), ('` + t2 + `', 'b', 'CREDIT', 10, 'USD', 10)`,
 			processT2,
+		}},
+		{"idempotency key claimed and completed in one transaction", []string{
+			`INSERT INTO idempotency_records (key, request_hash) VALUES ('k9', repeat('a', 64))`,
+			`UPDATE idempotency_records SET response_status = 422, response_body = '{}' WHERE key = 'k9'`,
 		}},
 		{"failed transfer without entries", []string{
 			pendingT2("b", "a", "10"),
