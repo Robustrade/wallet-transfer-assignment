@@ -155,6 +155,7 @@ footer{font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padd
     <span class="chip"><span class="dot" style="background:var(--credit)"></span>Schema + locking · committed</span>
     <span class="chip"><span class="dot" style="background:var(--credit)"></span>API + fingerprint · committed</span>
     <span class="chip"><span class="dot" style="background:var(--credit)"></span>Layout + commit plan · committed</span>
+    <span class="chip"><span class="dot" style="background:var(--credit)"></span>Implementation + tests · committed</span>
   </div>
 </header>
 
@@ -458,6 +459,7 @@ UPDATE idempotency_records SET response_status, response_body, transfer_id …</
         <tr><td>Balance</td><td>Stored, plus a ledger audit</td><td>Reads are O(1), and a DB CHECK stops overdraft.</td><td>Derived from SUM over the ledger (slow, and still needs a lock)</td></tr>
         <tr><td>Idempotency</td><td>DB table, same transaction</td><td>Survives restarts, and a concurrent duplicate waits on the primary key.</td><td>Redis (not atomic with the DB), key only on transfers (can't store failures)</td></tr>
         <tr><td>Fingerprint</td><td>SHA-256 of parsed fields, metadata included</td><td>Whitespace and key order don't matter, and changed metadata is caught.</td><td>Hashing the raw body (whitespace breaks it), excluding metadata (silent loss)</td></tr>
+        <tr><td>Stored response</td><td>Raw bytes (<code>BYTEA</code>)</td><td>A replay must be byte-identical. Found by the replay tests and fixed in migration 00003.</td><td><code>JSONB</code> (it reorders keys and rewrites whitespace)</td></tr>
         <tr><td>Funding</td><td>SYSTEM wallet</td><td>The ledger sums to zero with no exceptions.</td><td>Seeded balances (breaks the invariant)</td></tr>
         <tr><td>Caching</td><td>None in v1</td><td>A PK read is faster than the hop to a cache, and nothing can drift.</td><td>Redis display cache (step 1 when reads grow, never used for the funds check)</td></tr>
         <tr><td>Testing</td><td>Real Postgres via testcontainers</td><td>Mocks hide concurrency bugs, and <code>-race</code> doesn't catch double spend.</td><td>docker compose with a DSN env var</td></tr>
@@ -536,7 +538,8 @@ UPDATE idempotency_records SET response_status, response_body, transfer_id …</
   <div class="cols">
     <div class="card"><span class="status done">COMMITTED</span><h3>Decided</h3><ul><li>Research and options · <code>00-research.md</code></li><li>Test strategy · <code>01-test-strategy.md</code></li><li>Schema, locking, API, fingerprint · <code>02-design.md</code></li></ul></div>
     <div class="card"><span class="status done">COMMITTED</span><h3>Build plan</h3><ul><li>Package layout, with handler → service → domain ← repository</li><li>~33-commit plan with two red → green pairs</li><li>Migrations with goose, a <code>cmd/seed</code> command, the stdlib router</li></ul></div>
-    <div class="card"><span class="status prop">NEXT</span><h3>Implementation</h3><ul><li>Scaffold: Go module, lint, compose</li><li>Domain, then database, repository, service</li><li>Concurrency and fault tests, then HTTP</li></ul></div>
+    <div class="card"><span class="status done">COMMITTED</span><h3>Implementation</h3><ul><li>Domain, Postgres schema and triggers, repository, service, HTTP, server, Docker</li><li>All tests pass with <code>-race</code> against real Postgres 17, plus a 5× stress run</li><li>Negative controls fail as intended: the no-lock transfer loses money, and insert-first with <code>FOR UPDATE</code> deadlocks</li></ul></div>
+    <div class="card"><span class="status done">FOUND WHILE BUILDING</span><h3>Changes from the plan</h3><ul><li>Stored responses moved from <code>JSONB</code> to <code>BYTEA</code>, because a replay must be byte-identical</li><li>Metadata also capped at 4096 encoded bytes, because the per-field limits allowed about 11 KB</li><li>Dependencies pinned to versions that build with Go 1.24, the CI toolchain</li></ul></div>
   </div>
 </section>
 
