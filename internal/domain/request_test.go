@@ -61,6 +61,8 @@ func TestTransferRequest_Validate(t *testing.T) {
 			r.Metadata = map[string]string{"note": strings.Repeat("v", MaxMetadataValueLen+1)}
 		}, CodeInvalidMetadata},
 		{"metadata over the byte limit", func(r *TransferRequest) { r.Metadata = bigMetadata }, CodeInvalidMetadata},
+		{"NUL in a metadata value", func(r *TransferRequest) { r.Metadata = map[string]string{"note": "a\x00b"} }, CodeInvalidMetadata},
+		{"newline in a metadata value is fine", func(r *TransferRequest) { r.Metadata = map[string]string{"note": "line 1\nline 2"} }, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

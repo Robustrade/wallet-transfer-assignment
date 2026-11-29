@@ -108,6 +108,11 @@ func validateMetadata(m map[string]string) error {
 		if utf8.RuneCountInString(v) > MaxMetadataValueLen {
 			return invalid(CodeInvalidMetadata, "metadata value for %q exceeds %d characters", k, MaxMetadataValueLen)
 		}
+		// Postgres text and JSONB cannot store NUL; without this check the
+		// insert fails and the client sees a 500 instead of a 400.
+		if strings.ContainsRune(v, 0) {
+			return invalid(CodeInvalidMetadata, "metadata value for %q must not contain NUL characters", k)
+		}
 	}
 	if len(m) > 0 {
 		encoded, err := json.Marshal(m)

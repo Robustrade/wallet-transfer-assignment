@@ -171,6 +171,8 @@ func TestPostTransfer_Errors(t *testing.T) {
 		{"missing key", "POST", "/transfers", `{"fromWalletId":"a","toWalletId":"b","amount":1}`, nil, 400, domain.CodeMissingIdempotencyKey},
 		{"header and body keys differ", "POST", "/transfers", transferBody, map[string]string{handler.IdempotencyKeyHeader: "zzz"}, 400, api.CodeIdempotencyKeyMismatch},
 		{"wrong content type", "POST", "/transfers", transferBody, map[string]string{"Content-Type": "text/plain"}, 415, api.CodeUnsupportedMediaType},
+		{"NUL in a metadata value", "POST", "/transfers", `{"idempotencyKey":"k1","fromWalletId":"a","toWalletId":"b","amount":1,"metadata":{"note":"a\u0000b"}}`, nil, 400, domain.CodeInvalidMetadata},
+		{"NUL in the idempotency key", "POST", "/transfers", `{"idempotencyKey":"k\u00001","fromWalletId":"a","toWalletId":"b","amount":1}`, nil, 400, domain.CodeInvalidIdempotencyKey},
 		{"wrong method", "GET", "/transfers", "", nil, 405, api.CodeMethodNotAllowed},
 		{"unknown path", "POST", "/transferz", transferBody, nil, 404, api.CodeNotFound},
 	}
