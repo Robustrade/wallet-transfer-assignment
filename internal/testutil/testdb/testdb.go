@@ -56,6 +56,12 @@ func WithMaxConns(n int32) Option {
 	return func(c *pgxpool.Config) { c.MaxConns = n }
 }
 
+// WithRuntimeParam sets a session parameter on every connection, for
+// example lock_timeout, the way the server configures its pool.
+func WithRuntimeParam(name, value string) Option {
+	return func(c *pgxpool.Config) { c.ConnConfig.RuntimeParams[name] = value }
+}
+
 // New returns a pool connected to a new database that has the full schema
 // and no rows. The database is dropped when the test ends.
 func New(t testing.TB, opts ...Option) *pgxpool.Pool {
