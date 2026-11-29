@@ -109,12 +109,13 @@ CREATE TABLE idempotency_records (
     key              TEXT        PRIMARY KEY CHECK (char_length(key) BETWEEN 1 AND 255),
     request_hash     TEXT        NOT NULL,
     response_status  INT,
-    response_body    JSONB,
+    response_body    BYTEA,      -- was JSONB; changed by migration 00003 (see below)
     transfer_id      UUID        UNIQUE REFERENCES transfers (id) ON DELETE RESTRICT,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```
 
+- `response_body` is **BYTEA, not JSONB**. JSONB normalizes documents (it reorders keys and rewrites whitespace), so a replay was equivalent JSON but not the same bytes. The service tests caught this, and migration 00003 changed the type.
 - `request_hash` = SHA-256 of the canonical, parsed request, metadata included (see §4).
 - `response_*` are NULL only *inside* the transaction that claims the key. They're filled before COMMIT, and the post-test invariant asserts that no committed row has them NULL.
 
