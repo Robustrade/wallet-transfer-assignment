@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -59,7 +60,12 @@ func run() error {
 	mux.HandleFunc("GET /healthz", health(pool))
 	mux.Handle("/", handler.New(svc, log).Routes())
 
+	// Every request context derives from requestsCtx, so shutdown can cancel
+	// requests that outlive the shutdown timeout.
+	requestsCtx, cancelRequests := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelRequests()
 	srv := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return requestsCtx },
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler.WithMiddleware(mux, log, cfg.RequestTimeout),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -81,16 +87,30 @@ func run() error {
 	case <-ctx.Done():
 	}
 
-	// Stop accepting connections and let in-flight transfers finish their
-	// transactions; anything cut off rolls back and is safe to retry.
 	log.Info("shutting down", "timeout", cfg.ShutdownTimeout.String())
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := shutdown(srv, cancelRequests, cfg.ShutdownTimeout); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// shutdown stops accepting connections and lets in-flight transfers finish
+// their transactions. If they are still running when timeout expires, it
+// cancels their request contexts and closes their connections: their
+// transactions then roll back (an in-flight COMMIT may still land, which
+// the client sees as an unconfirmed outcome and resolves by retrying with
+// the same key). Without that, the deferred pool.Close would wait for
+// their connections and keep the process alive past the timeout.
+func shutdown(srv *http.Server, cancelRequests context.CancelFunc, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if err != nil {
+		cancelRequests()
+		_ = srv.Close()
+	}
+	return err
 }
 
 func migrate(ctx context.Context, url string) error {
