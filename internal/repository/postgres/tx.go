@@ -24,13 +24,24 @@ import (
 
 // Store is the entry point to the database.
 type Store struct {
-	pool        *pgxpool.Pool
-	maxAttempts int
-	baseBackoff time.Duration
+	pool            *pgxpool.Pool
+	maxAttempts     int
+	baseBackoff     time.Duration
+	rollbackTimeout time.Duration
 }
 
 // Option configures a Store.
 type Option func(*Store)
+
+// WithRollbackTimeout bounds the rollback that runs when a unit of work fails
+// or panics. Default 5s.
+func WithRollbackTimeout(d time.Duration) Option {
+	return func(s *Store) {
+		if d > 0 {
+			s.rollbackTimeout = d
+		}
+	}
+}
 
 // WithMaxAttempts sets how many times WithinTx runs a function that keeps
 // failing with a serialization failure or deadlock. Default 3.
@@ -46,7 +57,7 @@ func WithMaxAttempts(n int) Option {
 // connection config (RuntimeParams), not per transaction, to avoid an extra
 // round trip inside every transfer.
 func NewStore(pool *pgxpool.Pool, opts ...Option) *Store {
-	s := &Store{pool: pool, maxAttempts: 3, baseBackoff: 10 * time.Millisecond}
+	s := &Store{pool: pool, maxAttempts: 3, baseBackoff: 10 * time.Millisecond, rollbackTimeout: 5 * time.Second}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -94,9 +105,15 @@ func (s *Store) runOnce(ctx context.Context, fn func(ctx context.Context, tx *Tx
 	}
 	// Always roll back on the way out: after a successful Commit it is a
 	// no-op, and it is the only thing that runs if fn panics. Without it a
-	// panic would leak the connection with its row locks still held. The
-	// request context may already be canceled, so rollback ignores it.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// panic would leak the connection with its row locks still held.
+	// The request context may already be canceled, so rollback gets its own
+	// bounded context instead: if the connection stalls, rollback gives up
+	// and pgx closes the connection rather than returning it to the pool.
+	defer func() {
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.rollbackTimeout)
+		defer cancel()
+		_ = tx.Rollback(rbCtx)
+	}()
 	if err = fn(ctx, &Tx{tx: tx}); err != nil {
 		return err
 	}
