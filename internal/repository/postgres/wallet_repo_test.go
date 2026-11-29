@@ -182,7 +182,7 @@ func TestApplyBalanceChanges(t *testing.T) {
 			return err
 		}
 		to.Balance += 40
-		if err := tx.ApplyBalanceChanges(ctx, postgres.BalanceChange{Wallet: to, Delta: 40}); err != nil {
+		if err := tx.ApplyBalanceChanges(ctx, domain.BalanceChange{Wallet: to, Delta: 40}); err != nil {
 			return err
 		}
 		if !to.UpdatedAt.After(before) {
@@ -213,7 +213,7 @@ func TestApplyBalanceChanges_DetectsDrift(t *testing.T) {
 			return err
 		}
 		to.Balance += 10
-		return tx.ApplyBalanceChanges(ctx, postgres.BalanceChange{Wallet: to, Delta: 10})
+		return tx.ApplyBalanceChanges(ctx, domain.BalanceChange{Wallet: to, Delta: 10})
 	})
 	if !errors.Is(err, postgres.ErrBalanceDrift) {
 		t.Fatalf("error = %v, want ErrBalanceDrift", err)
@@ -229,7 +229,7 @@ func TestApplyBalanceChanges_DatabaseRejectsNegativeUserBalance(t *testing.T) {
 			return err
 		}
 		from.Balance -= 1 // bypasses the domain rule on purpose
-		return tx.ApplyBalanceChanges(ctx, postgres.BalanceChange{Wallet: from, Delta: -1})
+		return tx.ApplyBalanceChanges(ctx, domain.BalanceChange{Wallet: from, Delta: -1})
 	})
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "wallets_balance_non_negative" {

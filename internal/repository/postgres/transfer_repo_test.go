@@ -30,8 +30,8 @@ func postTransfer(t *testing.T, store *postgres.Store, key string, from, to doma
 		entries, err := domain.Post(tr, src, dst)
 		if err == nil {
 			if err := tx.ApplyBalanceChanges(ctx,
-				postgres.BalanceChange{Wallet: src, Delta: -amount.Int64()},
-				postgres.BalanceChange{Wallet: dst, Delta: amount.Int64()}); err != nil {
+				domain.BalanceChange{Wallet: src, Delta: -amount.Int64()},
+				domain.BalanceChange{Wallet: dst, Delta: amount.Int64()}); err != nil {
 				return err
 			}
 			if err := tx.InsertLedgerEntries(ctx, entries); err != nil {
@@ -139,7 +139,7 @@ func TestInsertLedgerEntries_FillsIDs(t *testing.T) {
 			return err
 		}
 		if err := tx.ApplyBalanceChanges(ctx,
-			postgres.BalanceChange{Wallet: src, Delta: -5}, postgres.BalanceChange{Wallet: dst, Delta: 5}); err != nil {
+			domain.BalanceChange{Wallet: src, Delta: -5}, domain.BalanceChange{Wallet: dst, Delta: 5}); err != nil {
 			return err
 		}
 		if err := tx.InsertLedgerEntries(ctx, entries); err != nil {

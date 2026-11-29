@@ -31,6 +31,13 @@ type LedgerEntry struct {
 	CreatedAt    time.Time
 }
 
+// BalanceChange is a wallet whose in-memory Balance already includes Delta.
+// Persistence applies Delta and checks it lands on Balance.
+type BalanceChange struct {
+	Wallet *Wallet
+	Delta  int64
+}
+
 // CheckParties validates the two wallets before a transfer row exists.
 // asserted is the currency the client expects, or "" if it sent none.
 // It returns ErrSameWallet or ErrCurrencyMismatch.

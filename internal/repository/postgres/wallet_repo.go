@@ -83,12 +83,6 @@ func (t *Tx) lockWallet(ctx context.Context, id domain.WalletID) (*domain.Wallet
 // missing lock fails loudly instead of losing money.
 var ErrBalanceDrift = errors.New("wallet balance changed while locked")
 
-// BalanceChange is a wallet whose in-memory Balance already includes Delta.
-type BalanceChange struct {
-	Wallet *domain.Wallet
-	Delta  int64
-}
-
 // ApplyBalanceChanges persists balance changes for locked wallets in one
 // round trip.
 //
@@ -96,7 +90,7 @@ type BalanceChange struct {
 // in-memory balance; otherwise the transaction is aborted with
 // ErrBalanceDrift. The database CHECK still rejects a negative user
 // balance on its own.
-func (t *Tx) ApplyBalanceChanges(ctx context.Context, changes ...BalanceChange) error {
+func (t *Tx) ApplyBalanceChanges(ctx context.Context, changes ...domain.BalanceChange) error {
 	ids := make([]string, len(changes))
 	deltas := make([]int64, len(changes))
 	wallets := make([]*domain.Wallet, len(changes))
