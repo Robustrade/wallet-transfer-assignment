@@ -65,7 +65,7 @@ func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, ha
 		return Result{}, err
 	}
 	if !claimed {
-		return Result{}, domain.ErrIdempotencyKeyReused
+		return replay(ctx, uow, req.IdempotencyKey, hash)
 	}
 
 	from, to, err := uow.LockWalletsForTransfer(ctx, req.FromWalletID, req.ToWalletID)
@@ -130,6 +130,22 @@ func execute(ctx context.Context, uow UnitOfWork, req domain.TransferRequest, ha
 		return Result{}, err
 	}
 	return res, uow.CompleteIdempotencyRecord(ctx, req.IdempotencyKey, res.Status, res.Body, tr.ID)
+}
+
+// replay returns the stored outcome for a key another request already
+// completed. The claim waited for that request's transaction, so under
+// READ COMMITTED the stored response is visible here. A different
+// fingerprint means a different request under the same key: it is
+// rejected and the original outcome stays as it is.
+func replay(ctx context.Context, uow UnitOfWork, key, hash string) (Result, error) {
+	rec, err := uow.GetIdempotencyRecord(ctx, key)
+	if err != nil {
+		return Result{}, err
+	}
+	if rec.RequestHash != hash {
+		return Result{}, domain.ErrIdempotencyKeyReused
+	}
+	return Result{Status: rec.ResponseStatus, Body: rec.ResponseBody, Replayed: true}, nil
 }
 
 func jsonResult(status int, v any) (Result, error) {
