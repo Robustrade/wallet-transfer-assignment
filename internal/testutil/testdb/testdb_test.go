@@ -44,6 +44,11 @@ func TestNew_DatabasesAreIsolated(t *testing.T) {
 }
 
 func TestNew_ParallelCallersGetTheirOwnDatabase(t *testing.T) {
+	// The first call runs on the test goroutine, where t.Skip (short mode,
+	// no Docker) and t.Fatal (setup failure) work; Skip and Fatal from the
+	// goroutines below would not stop the test.
+	testdb.New(t)
+
 	var wg sync.WaitGroup
 	names := make([]string, 8)
 	for i := range names {
