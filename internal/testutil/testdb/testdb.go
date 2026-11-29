@@ -1,0 +1,161 @@
+// Package testdb gives each test its own freshly migrated Postgres database.
+//
+// One container starts per test binary. The schema is migrated once into a
+// template database, and every call to New clones it with
+// CREATE DATABASE ... TEMPLATE, which takes milliseconds. Tests therefore
+// run against real Postgres, stay isolated from each other, and may run in
+// parallel.
+//
+// Without Docker the tests are skipped, unless REQUIRE_DOCKER is set (CI),
+// in which case they fail.
+package testdb
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver "pgx" for goose
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/manish-neemnarayan/wallet-transfer-assignment/migrations"
+)
+
+const (
+	image        = "postgres:17-alpine"
+	templateName = "wallet_template"
+	// Concurrency tests open hundreds of connections at once.
+	maxServerConnections = "500"
+)
+
+var (
+	setupOnce sync.Once
+	setupErr  error
+	baseCfg   *pgxpool.Config // points at the template database
+	admin     *pgxpool.Pool   // connected to the "postgres" maintenance database
+
+	createMu sync.Mutex // CREATE DATABASE ... TEMPLATE needs the template to be idle
+	dbSeq    atomic.Int64
+)
+
+// Option adjusts the pool returned by New.
+type Option func(*pgxpool.Config)
+
+// WithMaxConns sets the pool size. Concurrency tests need at least one
+// connection per goroutine, or the pool queue serializes them and the test
+// proves nothing.
+func WithMaxConns(n int32) Option {
+	return func(c *pgxpool.Config) { c.MaxConns = n }
+}
+
+// New returns a pool connected to a new database that has the full schema
+// and no rows. The database is dropped when the test ends.
+func New(t testing.TB, opts ...Option) *pgxpool.Pool {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("database test skipped in -short mode")
+	}
+	setupOnce.Do(setup)
+	if setupErr != nil {
+		if os.Getenv("REQUIRE_DOCKER") != "" {
+			t.Fatalf("test database unavailable: %v", setupErr)
+		}
+		t.Skipf("test database unavailable (set REQUIRE_DOCKER=1 to fail instead): %v", setupErr)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	name := fmt.Sprintf("test_%d_%d", os.Getpid(), dbSeq.Add(1))
+	createMu.Lock()
+	_, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()+" TEMPLATE "+templateName)
+	createMu.Unlock()
+	if err != nil {
+		t.Fatalf("create test database: %v", err)
+	}
+
+	cfg := baseCfg.Copy()
+	cfg.ConnConfig.Database = name
+	cfg.MaxConns = 10
+	for _, opt := range opts {
+		opt(cfg)
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("connect to test database: %v", err)
+	}
+
+	t.Cleanup(func() {
+		pool.Close()
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer dropCancel()
+		if _, err := admin.Exec(dropCtx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Logf("drop test database %s: %v", name, err)
+		}
+	})
+	return pool
+}
+
+func setup() {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	ctr, err := tcpostgres.Run(ctx, image,
+		tcpostgres.WithDatabase(templateName),
+		tcpostgres.WithUsername("test"),
+		tcpostgres.WithPassword("test"),
+		tcpostgres.BasicWaitStrategies(),
+		// fsync off is safe for throwaway test data and makes commits cheap.
+		testcontainers.WithCmd("postgres", "-c", "fsync=off", "-c", "max_connections="+maxServerConnections),
+	)
+	if err != nil {
+		setupErr = fmt.Errorf("start postgres container: %w", err)
+		return
+	}
+	// The container is removed by the testcontainers reaper when the test
+	// binary exits; there is no per-package teardown to forget.
+
+	dsn, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		setupErr = fmt.Errorf("container connection string: %w", err)
+		return
+	}
+	if err := migrateTemplate(ctx, dsn); err != nil {
+		setupErr = err
+		return
+	}
+
+	baseCfg, err = pgxpool.ParseConfig(dsn)
+	if err != nil {
+		setupErr = fmt.Errorf("parse connection string: %w", err)
+		return
+	}
+	adminCfg := baseCfg.Copy()
+	adminCfg.ConnConfig.Database = "postgres"
+	adminCfg.MaxConns = 4
+	admin, err = pgxpool.NewWithConfig(ctx, adminCfg)
+	if err != nil {
+		setupErr = fmt.Errorf("connect admin pool: %w", err)
+	}
+}
+
+func migrateTemplate(ctx context.Context, dsn string) error {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return fmt.Errorf("open template database: %w", err)
+	}
+	// Close before cloning: a template with open sessions cannot be copied.
+	defer db.Close()
+	if err := migrations.Up(ctx, db); err != nil {
+		return fmt.Errorf("migrate template database: %w", err)
+	}
+	return nil
+}
