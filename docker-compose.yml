@@ -1,5 +1,9 @@
-# Local Postgres for running the service. Tests do not need this: they start
-# their own throwaway container through testcontainers-go.
+# Local stack: Postgres plus the API. Tests do not need this; they start
+# their own throwaway Postgres through testcontainers-go.
+#
+#   docker compose up -d --build --wait   # Postgres + API on :8080
+#   docker compose run --rm seed          # demo wallets (safe to re-run)
+#   docker compose down                   # stop (add -v to drop the data)
 services:
   postgres:
     image: postgres:17-alpine
@@ -16,6 +20,28 @@ services:
       interval: 2s
       timeout: 3s
       retries: 15
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://wallet:wallet@postgres:5432/wallet?sslmode=disable
+      LOG_LEVEL: info
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 20s # longer than SHUTDOWN_TIMEOUT so in-flight transfers finish
+
+  seed:
+    build: .
+    entrypoint: ["/usr/local/bin/seed"]
+    environment:
+      DATABASE_URL: postgres://wallet:wallet@postgres:5432/wallet?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["tools"] # only runs on demand: docker compose run --rm seed
 
 volumes:
   pgdata:
