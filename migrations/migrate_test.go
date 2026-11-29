@@ -7,8 +7,8 @@ func TestLoadMigrationsReturnsOrderedVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadMigrations() error = %v", err)
 	}
-	if len(loaded) != 9 {
-		t.Fatalf("migration count = %d, want 9", len(loaded))
+	if len(loaded) != 10 {
+		t.Fatalf("migration count = %d, want 10", len(loaded))
 	}
 	for i, current := range loaded {
 		wantVersion := int64(i + 1)

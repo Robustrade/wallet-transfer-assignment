@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	// DefaultTransferTimeout bounds the time spent processing one transfer.
+	DefaultTransferTimeout       = 10 * time.Second
 	failureCodeInvalidWalletID   = "INVALID_WALLET_ID"
 	failureCodeSameWallet        = "SAME_WALLET"
 	failureCodeInvalidAmount     = "INVALID_AMOUNT"
@@ -30,16 +32,23 @@ type Result struct {
 
 type TransferService struct {
 	repository *repository.Repository
+	timeout    time.Duration
 }
 
 func New(repo *repository.Repository) *TransferService {
-	return &TransferService{repository: repo}
+	return NewWithTimeout(repo, DefaultTransferTimeout)
+}
+
+func NewWithTimeout(repo *repository.Repository, timeout time.Duration) *TransferService {
+	return &TransferService{repository: repo, timeout: timeout}
 }
 
 func (s *TransferService) CreateTransfer(ctx context.Context, request domain.TransferRequest) (result Result, returnErr error) {
 	if err := request.ValidateIdempotencyKey(); err != nil {
 		return Result{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
 
 	requestPayload, err := json.Marshal(request)
 	if err != nil {

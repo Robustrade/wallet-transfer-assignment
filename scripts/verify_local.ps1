@@ -19,7 +19,7 @@ $locationPushed = $false
 $passes = New-Object System.Collections.Generic.List[string]
 $environmentNames = @(
     "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_SSLMODE",
-    "DB_CONNECT_TIMEOUT", "HTTP_ADDR", "RUN_POSTGRES_INTEGRATION", "PGPASSWORD"
+    "DB_CONNECT_TIMEOUT", "TRANSFER_TIMEOUT", "HTTP_ADDR", "RUN_POSTGRES_INTEGRATION", "PGPASSWORD"
 )
 $originalEnvironment = @{}
 foreach ($name in $environmentNames) {
@@ -159,6 +159,7 @@ try {
     $env:DB_USER = "wallet_app"
     $env:DB_SSLMODE = "disable"
     $env:DB_CONNECT_TIMEOUT = "5s"
+    $env:TRANSFER_TIMEOUT = "10s"
     $env:RUN_POSTGRES_INTEGRATION = "1"
 
     Invoke-CheckedCommand "PostgreSQL readiness" "pg_isready" @(

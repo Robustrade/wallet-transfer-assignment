@@ -9,6 +9,7 @@ func TestLoadDefaults(t *testing.T) {
 	for _, name := range []string{
 		"HTTP_ADDR",
 		"SHUTDOWN_TIMEOUT",
+		"TRANSFER_TIMEOUT",
 		"DB_HOST",
 		"DB_PORT",
 		"DB_NAME",
@@ -40,6 +41,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ShutdownTimeout != 10*time.Second {
 		t.Errorf("ShutdownTimeout = %s, want 10s", cfg.ShutdownTimeout)
 	}
+	if cfg.TransferTimeout != 10*time.Second {
+		t.Errorf("TransferTimeout = %s, want 10s", cfg.TransferTimeout)
+	}
 }
 
 func TestLoadRejectsInvalidDatabasePort(t *testing.T) {
@@ -55,5 +59,27 @@ func TestLoadRejectsNonPositiveTimeout(t *testing.T) {
 
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil, want non-positive timeout error")
+	}
+}
+
+func TestLoadTransferTimeout(t *testing.T) {
+	t.Setenv("TRANSFER_TIMEOUT", "250ms")
+	t.Setenv("DB_PORT", "")
+	t.Setenv("DB_CONNECT_TIMEOUT", "")
+	t.Setenv("SHUTDOWN_TIMEOUT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.TransferTimeout != 250*time.Millisecond {
+		t.Errorf("TransferTimeout = %s, want 250ms", cfg.TransferTimeout)
+	}
+}
+
+func TestLoadRejectsNonPositiveTransferTimeout(t *testing.T) {
+	t.Setenv("TRANSFER_TIMEOUT", "0s")
+	t.Setenv("DB_PORT", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() error = nil, want non-positive TRANSFER_TIMEOUT error")
 	}
 }

@@ -45,7 +45,7 @@ func run() error {
 	}
 	defer pool.Close()
 
-	transferService := service.New(repository.New(pool))
+	transferService := service.NewWithTimeout(repository.New(pool), cfg.TransferTimeout)
 	transferHandler := handler.NewTransferHandler(transferService, slog.Default())
 	mux := http.NewServeMux()
 	mux.Handle("/transfers", transferHandler)
@@ -69,12 +69,23 @@ func run() error {
 		}
 		return nil
 	case <-ctx.Done():
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-		defer cancelShutdown()
-
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shut down HTTP server: %w", err)
-		}
-		return nil
+		return shutdownHTTPServer(ctx, server, cfg.ShutdownTimeout)
 	}
+}
+
+func shutdownHTTPServer(ctx context.Context, server *http.Server, timeout time.Duration) error {
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), timeout)
+	defer cancelShutdown()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		slog.WarnContext(ctx, "graceful HTTP shutdown failed; forcing server close", "error", err)
+		if closeErr := server.Close(); closeErr != nil {
+			return errors.Join(
+				fmt.Errorf("graceful HTTP shutdown failed: %w", err),
+				fmt.Errorf("force-close HTTP server: %w", closeErr),
+			)
+		}
+		return fmt.Errorf("graceful HTTP shutdown failed; HTTP server was force-closed: %w", err)
+	}
+	return nil
 }

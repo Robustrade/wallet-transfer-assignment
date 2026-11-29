@@ -13,6 +13,7 @@ import (
 )
 
 const maxTransferRequestBytes = 1 << 20
+const invalidIdempotencyKeyMessage = "idempotencyKey must be non-blank, contain no NUL, and be at most 255 UTF-8 bytes"
 
 type TransferCreator interface {
 	CreateTransfer(context.Context, domain.TransferRequest) (service.Result, error)
@@ -65,14 +66,14 @@ func (h *TransferHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := request.ValidateIdempotencyKey(); err != nil {
-		h.writeError(w, r, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "a usable idempotencyKey is required")
+		h.writeError(w, r, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", invalidIdempotencyKeyMessage)
 		return
 	}
 
 	result, err := h.transferService.CreateTransfer(r.Context(), request)
 	if err != nil {
 		if errors.Is(err, domain.ErrInvalidIdempotencyKey) {
-			h.writeError(w, r, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", "a usable idempotencyKey is required")
+			h.writeError(w, r, http.StatusBadRequest, "INVALID_IDEMPOTENCY_KEY", invalidIdempotencyKeyMessage)
 			return
 		}
 		h.logger.ErrorContext(r.Context(), "transfer processing failed", "error", err)

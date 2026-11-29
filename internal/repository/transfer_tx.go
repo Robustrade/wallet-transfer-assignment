@@ -34,9 +34,9 @@ func (tx *TransferTx) Rollback(ctx context.Context) error {
 func (tx *TransferTx) ReserveIdempotencyKey(ctx context.Context, key string, requestPayload []byte) (bool, error) {
 	tag, err := tx.tx.Exec(ctx, `
 		INSERT INTO idempotency_records (idempotency_key, request_payload)
-		VALUES ($1, $2::jsonb)
+		VALUES ($1, $2::bytea)
 		ON CONFLICT (idempotency_key) DO NOTHING
-	`, key, string(requestPayload))
+	`, key, requestPayload)
 	if err != nil {
 		return false, fmt.Errorf("reserve idempotency key: %w", err)
 	}

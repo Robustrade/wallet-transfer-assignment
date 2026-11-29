@@ -36,27 +36,31 @@ AI assistance was used to support engineering decisions and implementation. The 
 
 ## 3. Implementation Verification
 
-The authenticated local verification completed successfully on November 28, 2026.
+The authenticated local verification completed successfully on November 29, 2026.
 
 | Verification | Result |
 |---|---|
 | Local verification checks | 15/15 passed |
-| PostgreSQL integration tests | 15/15 passed |
+| Top-level PostgreSQL integration tests | 20/20 passed |
 | Repeated concurrency tests | 10/10 passed |
-| Overall statement coverage | 70.2% |
+| Overall statement coverage | 72.7% |
 | Go build | Passed |
 | Go formatting | Passed |
 | Go vet | Passed |
 | Module checksum verification | Passed |
-| Database migration repeatability | Passed |
+| Migration application and repeatability | Passed |
 | Live API transfer verification | Passed |
 | Idempotency response replay | Passed |
 | Double-entry ledger verification | Passed |
 | Insufficient-funds handling | Passed |
 | Durable failure replay | Passed |
 | Transaction rollback and retry safety | Passed |
+| Wallet-lock timeout, rollback, and retry | Passed |
+| Parent context cancellation | Passed |
+| Connection-pool acquisition timeout and capacity release | Passed |
+| Oversized idempotency key and unsupported wallet-ID validation | Passed |
 
-The implementation was verified locally using Go 1.27.4 and PostgreSQL 17.
+The live API verification passed for successful transfer, exact response replay, balanced ledger and conserved balances, insufficient-funds failure, and exact failure replay. The implementation was verified locally using Go 1.27.4 and PostgreSQL 17.
 
 Remote GitHub Actions, Go 1.24 toolchain compatibility, golangci-lint, and Linux race-detector results remain unverified.
 
@@ -68,6 +72,7 @@ The assignment permits providing all prompts when a complete conversation transc
 |---|---|---|
 | ChatGPT prompts | Intended: `ai_disclosure/chatgpt-prompts.md` | Pending; source file is not present |
 | GitHub Copilot prompts | `ai_disclosure/copilot-prompts.md` | Available, except for two missing attachment contents |
+| GitHub Copilot review-remediation prompts | `ai_disclosure/copilot-remediation-prompt.md` | Remediation request, investigation follow-ups, and final verification report recorded; the last prompt is preserved only through the text received |
 | Automated technical approach review | Pull Request #226 | Available |
 
 The available Copilot prompts have been preserved from accessible local session history. Two earlier attachment payloads, identified as `Pasted text #1` in turns 3 and 4, could not be recovered.

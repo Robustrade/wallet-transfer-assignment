@@ -25,11 +25,29 @@ func TestPostgresSchemaConstraints(t *testing.T) {
 	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&migrationCount); err != nil {
 		t.Fatalf("read migration tracking table: %v", err)
 	}
-	if migrationCount != 9 {
-		t.Fatalf("tracked migration count = %d, want 9", migrationCount)
+	if migrationCount != 10 {
+		t.Fatalf("tracked migration count = %d, want 10", migrationCount)
 	}
 
 	assertSchemaConstraints(t, ctx, testPool)
+	assertIdempotencyPayloadType(t, ctx, testPool)
+}
+
+func assertIdempotencyPayloadType(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	var dataType string
+	if err := pool.QueryRow(ctx, `
+		SELECT data_type
+		FROM information_schema.columns
+		WHERE table_schema = current_schema()
+		  AND table_name = 'idempotency_records'
+		  AND column_name = 'request_payload'
+	`).Scan(&dataType); err != nil {
+		t.Fatalf("read request payload column type: %v", err)
+	}
+	if dataType != "bytea" {
+		t.Fatalf("request_payload type = %q, want bytea", dataType)
+	}
 }
 
 func assertSchemaConstraints(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
@@ -94,7 +112,7 @@ func assertSchemaConstraints(t *testing.T, ctx context.Context, pool *pgxpool.Po
 
 		_, err := pool.Exec(ctx, `
 			INSERT INTO idempotency_records (idempotency_key, request_payload, response_status, response_body, completed_at)
-			VALUES ('unique-key', '{}'::jsonb, 201, convert_to('{}', 'UTF8'), now())
+			VALUES ('unique-key', convert_to('{}', 'UTF8'), 201, convert_to('{}', 'UTF8'), now())
 		`)
 		assertConstraintCode(t, err, "23505")
 
@@ -104,7 +122,7 @@ func assertSchemaConstraints(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO idempotency_records (idempotency_key, request_payload)
-			VALUES ('unfinished-key', '{}'::jsonb)
+			VALUES ('unfinished-key', convert_to('{}', 'UTF8'))
 		`); err != nil {
 			_ = tx.Rollback(ctx)
 			t.Fatalf("insert idempotency reservation: %v", err)
@@ -118,7 +136,7 @@ func assertSchemaConstraints(t *testing.T, ctx context.Context, pool *pgxpool.Po
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO idempotency_records (idempotency_key, request_payload)
-			VALUES ('completed-reservation', '{}'::jsonb)
+			VALUES ('completed-reservation', convert_to('{}', 'UTF8'))
 		`); err != nil {
 			_ = tx.Rollback(ctx)
 			t.Fatalf("insert reservation to complete: %v", err)
@@ -196,7 +214,7 @@ func insertCompletedIdempotencyRecord(t *testing.T, ctx context.Context, pool *p
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO idempotency_records (
 			idempotency_key, request_payload, response_status, response_body, completed_at
-		) VALUES ($1, '{}'::jsonb, 201, convert_to('{}', 'UTF8'), now())
+		) VALUES ($1, convert_to('{}', 'UTF8'), 201, convert_to('{}', 'UTF8'), now())
 	`, key); err != nil {
 		t.Fatalf("insert idempotency record %q: %v", key, err)
 	}

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +74,42 @@ func TestTransferRequestSeparatesIdempotencyKeyFromTransferDetails(t *testing.T)
 	request := TransferRequest{IdempotencyKey: "request-1"}
 	if err := request.ValidateIdempotencyKey(); err != nil {
 		t.Fatalf("ValidateIdempotencyKey() error = %v", err)
+	}
+	if err := request.ValidateDetails(); !errors.Is(err, ErrInvalidWalletID) {
+		t.Fatalf("ValidateDetails() error = %v, want %v", err, ErrInvalidWalletID)
+	}
+}
+
+func TestTransferRequestIdempotencyKeyByteLimits(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+		want error
+	}{
+		{name: "255 bytes", key: strings.Repeat("a", 255)},
+		{name: "256 bytes", key: strings.Repeat("a", 256), want: ErrInvalidIdempotencyKey},
+		{name: "multibyte at 254 bytes", key: strings.Repeat("é", 127)},
+		{name: "multibyte over limit by bytes", key: strings.Repeat("é", 128), want: ErrInvalidIdempotencyKey},
+		{name: "embedded NUL", key: "valid\x00key", want: ErrInvalidIdempotencyKey},
+		{name: "whitespace only", key: " \t\n", want: ErrInvalidIdempotencyKey},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := (TransferRequest{IdempotencyKey: tt.key}).ValidateIdempotencyKey()
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("ValidateIdempotencyKey() error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTransferRequestRejectsWalletIDNUL(t *testing.T) {
+	request := TransferRequest{
+		IdempotencyKey: "valid-key",
+		FromWalletID:   "wallet\x00id",
+		ToWalletID:     "destination",
+		Amount:         1,
 	}
 	if err := request.ValidateDetails(); !errors.Is(err, ErrInvalidWalletID) {
 		t.Fatalf("ValidateDetails() error = %v, want %v", err, ErrInvalidWalletID)

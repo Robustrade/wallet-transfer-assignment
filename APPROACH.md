@@ -27,6 +27,7 @@ with clearly defined responsibilities.
 - Handle HTTP requests and responses.
 - Parse incoming request payloads.
 - Validate the request structure and idempotency key.
+- Reject blank, NUL-containing, and over-255-byte idempotency keys before database access.
 - Delegate transfer processing to the service layer.
 - Return the HTTP status and response body provided
   by the service.
@@ -42,6 +43,8 @@ with clearly defined responsibilities.
 - Coordinate wallet balance updates and ledger recording.
 - Distinguish terminal business failures from retryable
   infrastructure failures.
+- Bound transfer database work with a configurable
+  deadline while preserving parent cancellation.
 
 ### Repository Layer
 
@@ -240,12 +243,17 @@ proposed API design decisions.
 Duplicate requests will return the original stored HTTP
 status and response body.
 
-Malformed JSON or requests without a usable idempotency
-key will be rejected because they cannot participate
-in the idempotency contract.
+Malformed JSON or requests with a blank, NUL-containing,
+or over-255-byte idempotency key will be rejected because
+they cannot participate in the idempotency contract.
 
 For requests with a usable key, transfer-specific
-validation will occur after idempotency resolution.
+validation (including PostgreSQL-unsupported NUL characters
+in wallet IDs) will occur after idempotency resolution.
+
+The 255-byte limit uses the UTF-8 encoded byte count rather
+than Unicode character count. Valid keys are not normalized
+or truncated.
 
 ## 5. Idempotency Strategy
 
@@ -256,6 +264,8 @@ The strategy will:
 
 - Store each idempotency key with a unique constraint.
 - Store the original request payload.
+- Store request snapshots as `BYTEA` so escaped JSON NULs
+  cannot fail before idempotency conflict resolution.
 - Store the original HTTP response status and body.
 - Replay the original result for duplicate keys.
 - Replay the original result even when the same key
@@ -291,15 +301,42 @@ using a subsequent SQL statement.
 If the original transaction rolls back, another request
 may acquire the key and safely process the transfer.
 
-The idempotency reservation, financial changes, transfer
-status, and final response will be committed together
-within the same transaction.
+The idempotency reservation, request snapshot, financial
+changes, transfer status, and final response will be
+committed together within the same transaction.
 
 A reservation without a completed response will not be
 committed independently.
 
 Retryable infrastructure failures will not be persisted
 as terminal business outcomes.
+
+### Request Snapshot Representation
+
+The initial schema used JSONB for the request snapshot.
+A changed duplicate request can contain a wallet ID whose
+JSON escape decodes to NUL, which JSONB rejects before
+`ON CONFLICT` decides that the idempotency key already
+exists. Migration `000010_store_idempotency_payload_as_bytes.sql`
+converts `request_payload` to BYTEA using UTF-8 JSON text
+for existing rows. New request snapshots are marshaled by
+Go and stored as bytes. BYTEA accepts the complete encoded
+request without JSONB semantic conversion before conflict
+resolution. Replay remains based on the stored status and
+response body; request snapshots are not used to compare
+changed payloads. Earlier migrations and their checksums
+remain unchanged. The 255-byte key limit is enforced
+before database access rather than adding a constraint that
+could make migration fail for retained legacy keys. A stored
+legacy key longer than 255 bytes is preserved in the table
+but is rejected by current API validation and therefore
+cannot be replayed through the API.
+
+For a newly reserved key, wallet ID NUL validation returns
+a deterministic terminal `422 INVALID_WALLET_ID` result
+before any wallet ID is bound to a PostgreSQL TEXT operation.
+For an existing key, the response is replayed first,
+regardless of changed wallet IDs.
 
 ## 6. Transaction and Concurrency Strategy
 
@@ -744,3 +781,39 @@ represent logical changes.
 
 The primary objective is to deliver a clear, correct,
 testable, and reliable wallet transfer service.
+
+## 15. Review Remediation
+
+The implemented service caps idempotency keys at 255 UTF-8
+bytes and rejects blank or NUL-containing keys before
+database access. Wallet IDs containing NUL are validated
+after idempotency resolution and stored as a replayable
+terminal business failure for a new key.
+
+Migration `000010_store_idempotency_payload_as_bytes.sql`
+converts existing JSONB request snapshots into UTF-8
+serialized JSON text stored as BYTEA. New snapshots are
+stored as marshaled bytes, preventing JSONB conversion from
+failing before `ON CONFLICT` can resolve a duplicate key.
+Existing response status/body data and prior migration
+checksums are preserved.
+
+`TRANSFER_TIMEOUT` defaults to 10 seconds and bounds the
+entire transfer transaction, including pool acquisition,
+idempotency reservation waits, wallet locks, SQL operations,
+and commit. Parent cancellation and earlier deadlines are
+preserved. Transient timeout outcomes roll back rather than
+being stored as terminal failures; rollback uses a separate
+five-second cleanup context.
+
+HTTP shutdown remains graceful-first. If it times out or
+fails, the server logs the shutdown error and force-closes
+active connections, canceling in-flight request contexts
+before deferred database pool cleanup.
+
+Regression coverage includes key byte boundaries, escaped
+NUL replay, terminal NUL wallet-ID failures, transfer lock
+and pool acquisition timeouts, parent cancellation,
+rollback/retry, and active-request cancellation on server
+force-close. Actual command results are recorded in the
+README only after the corresponding checks run.

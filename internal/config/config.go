@@ -10,6 +10,7 @@ import (
 type Config struct {
 	HTTPAddr        string
 	ShutdownTimeout time.Duration
+	TransferTimeout time.Duration
 	Database        DatabaseConfig
 }
 
@@ -40,10 +41,15 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	transferTimeout, err := durationFromEnv("TRANSFER_TIMEOUT", 10*time.Second)
+	if err != nil {
+		return Config{}, err
+	}
 
 	return Config{
 		HTTPAddr:        stringFromEnv("HTTP_ADDR", ":8080"),
 		ShutdownTimeout: shutdownTimeout,
+		TransferTimeout: transferTimeout,
 		Database: DatabaseConfig{
 			Host:           stringFromEnv("DB_HOST", "localhost"),
 			Port:           port,

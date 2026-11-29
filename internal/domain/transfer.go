@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// MaxIdempotencyKeyBytes is the maximum UTF-8 byte length accepted for a key.
+const MaxIdempotencyKeyBytes = 255
+
 type TransferStatus string
 
 const (
@@ -45,7 +48,9 @@ type TransferResult struct {
 }
 
 func (r TransferRequest) ValidateIdempotencyKey() error {
-	if strings.TrimSpace(r.IdempotencyKey) == "" {
+	if strings.TrimSpace(r.IdempotencyKey) == "" ||
+		len(r.IdempotencyKey) > MaxIdempotencyKeyBytes ||
+		strings.ContainsRune(r.IdempotencyKey, '\x00') {
 		return ErrInvalidIdempotencyKey
 	}
 	return nil
@@ -53,6 +58,9 @@ func (r TransferRequest) ValidateIdempotencyKey() error {
 
 func (r TransferRequest) ValidateDetails() error {
 	if strings.TrimSpace(r.FromWalletID) == "" || strings.TrimSpace(r.ToWalletID) == "" {
+		return ErrInvalidWalletID
+	}
+	if strings.ContainsRune(r.FromWalletID, '\x00') || strings.ContainsRune(r.ToWalletID, '\x00') {
 		return ErrInvalidWalletID
 	}
 	if r.FromWalletID == r.ToWalletID {
@@ -77,6 +85,9 @@ func (t Transfer) Validate() error {
 	}
 	if strings.TrimSpace(t.FromWalletID) == "" || strings.TrimSpace(t.ToWalletID) == "" {
 		return fmt.Errorf("%w: wallet IDs are required", ErrInvalidTransfer)
+	}
+	if strings.ContainsRune(t.FromWalletID, '\x00') || strings.ContainsRune(t.ToWalletID, '\x00') {
+		return fmt.Errorf("%w: wallet IDs cannot contain NUL", ErrInvalidTransfer)
 	}
 	if t.FromWalletID == t.ToWalletID {
 		return fmt.Errorf("%w: %w", ErrInvalidTransfer, ErrSameWallet)

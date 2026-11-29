@@ -3,6 +3,8 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -85,6 +87,14 @@ func TestPostgresTransferAPIReplaysOriginalResponseForSameAndChangedPayload(t *t
 		Amount:         -5,
 	})
 	assertSameAPIResponse(t, changedReplay, first)
+
+	nulWalletReplay := postTransfer(t, ctx, api, domain.TransferRequest{
+		IdempotencyKey: "api-replay",
+		FromWalletID:   "changed\x00wallet",
+		ToWalletID:     "another\x00wallet",
+		Amount:         999,
+	})
+	assertSameAPIResponse(t, nulWalletReplay, first)
 
 	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM transfers WHERE idempotency_key = $1`, originalRequest.IdempotencyKey); got != 1 {
 		t.Errorf("transfer count for key = %d, want 1", got)
@@ -234,6 +244,13 @@ func TestPostgresTransferAPIInsufficientFundsFailureIsDurable(t *testing.T) {
 	}
 	replay := postTransfer(t, ctx, api, request)
 	assertSameAPIResponse(t, replay, first)
+	changedNULReplay := postTransfer(t, ctx, api, domain.TransferRequest{
+		IdempotencyKey: request.IdempotencyKey,
+		FromWalletID:   "changed\x00wallet",
+		ToWalletID:     "another\x00wallet",
+		Amount:         999,
+	})
+	assertSameAPIResponse(t, changedNULReplay, first)
 	if got := walletBalance(t, ctx, pool, "api-source"); got != 25 {
 		t.Errorf("source balance after funding and replay = %d, want 25", got)
 	}
@@ -245,6 +262,82 @@ func TestPostgresTransferAPIInsufficientFundsFailureIsDurable(t *testing.T) {
 	}
 	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM transfers WHERE idempotency_key = $1 AND status = 'FAILED'`, request.IdempotencyKey); got != 1 {
 		t.Errorf("failed transfer count = %d, want 1", got)
+	}
+}
+
+func TestPostgresTransferAPIRejectsUnsupportedWalletIDAfterReservation(t *testing.T) {
+	ctx, pool, api := newTransferAPI(t)
+	seedWallet(t, ctx, pool, "nul-source", 100)
+	seedWallet(t, ctx, pool, "nul-destination", 0)
+
+	request := domain.TransferRequest{
+		IdempotencyKey: "unsupported-wallet-id",
+		FromWalletID:   "nul\x00source",
+		ToWalletID:     "nul-destination",
+		Amount:         10,
+	}
+	first := postTransfer(t, ctx, api, request)
+	assertAPIResponse(t, first, http.StatusUnprocessableEntity)
+	assertAPIErrorCode(t, first, "INVALID_WALLET_ID")
+	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM idempotency_records WHERE idempotency_key = $1 AND completed_at IS NOT NULL`, request.IdempotencyKey); got != 1 {
+		t.Errorf("completed idempotency record count = %d, want 1", got)
+	}
+	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM transfers WHERE idempotency_key = $1`, request.IdempotencyKey); got != 0 {
+		t.Errorf("transfer count = %d, want 0", got)
+	}
+	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM ledger_entries`); got != 0 {
+		t.Errorf("ledger entry count = %d, want 0", got)
+	}
+	if got := walletBalance(t, ctx, pool, "nul-source"); got != 100 {
+		t.Errorf("source balance = %d, want 100", got)
+	}
+	if got := walletBalance(t, ctx, pool, "nul-destination"); got != 0 {
+		t.Errorf("destination balance = %d, want 0", got)
+	}
+
+	replay := postTransfer(t, ctx, api, domain.TransferRequest{
+		IdempotencyKey: request.IdempotencyKey,
+		FromWalletID:   "another\x00unsupported",
+		ToWalletID:     "nul-destination",
+		Amount:         1,
+	})
+	assertSameAPIResponse(t, replay, first)
+}
+
+func TestPostgresTransferAPIRejectsApproximatelyFourKiBIdempotencyKeyWithoutSideEffects(t *testing.T) {
+	ctx, pool, api := newTransferAPI(t)
+	seedWallet(t, ctx, pool, "large-key-source", 100)
+	seedWallet(t, ctx, pool, "large-key-destination", 0)
+
+	randomBytes := make([]byte, 3*1024)
+	if _, err := rand.Read(randomBytes); err != nil {
+		t.Fatalf("generate oversized key: %v", err)
+	}
+	key := base64.RawURLEncoding.EncodeToString(randomBytes)
+	if len(key) < 4*1024 {
+		t.Fatalf("generated key has %d bytes, want approximately 4 KiB", len(key))
+	}
+	response := postTransfer(t, ctx, api, domain.TransferRequest{
+		IdempotencyKey: key,
+		FromWalletID:   "large-key-source",
+		ToWalletID:     "large-key-destination",
+		Amount:         10,
+	})
+	assertAPIResponse(t, response, http.StatusBadRequest)
+	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM idempotency_records`); got != 0 {
+		t.Errorf("idempotency record count = %d, want 0", got)
+	}
+	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM transfers`); got != 0 {
+		t.Errorf("transfer count = %d, want 0", got)
+	}
+	if got := rowCount(t, ctx, pool, `SELECT count(*) FROM ledger_entries`); got != 0 {
+		t.Errorf("ledger entry count = %d, want 0", got)
+	}
+	if got := walletBalance(t, ctx, pool, "large-key-source"); got != 100 {
+		t.Errorf("source balance = %d, want 100", got)
+	}
+	if got := walletBalance(t, ctx, pool, "large-key-destination"); got != 0 {
+		t.Errorf("destination balance = %d, want 0", got)
 	}
 }
 

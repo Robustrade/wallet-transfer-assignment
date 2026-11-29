@@ -9,7 +9,10 @@ The original assignment and reviewer rubric remain in [ASSIGNMENT.md](./ASSIGNME
 - `POST /transfers` with bounded JSON request parsing and stable response contracts.
 - Atomic balance changes and ledger writes in PostgreSQL.
 - Durable idempotency with exact original status/body replay, including requests whose details change.
+- Idempotency keys are opaque strings limited to 255 UTF-8 bytes; blank, oversized, and NUL-containing keys are rejected before database access.
+- Wallet IDs containing PostgreSQL-unsupported NUL characters are terminally rejected only after idempotency resolution.
 - Durable terminal business-failure responses; retryable infrastructure failures roll back.
+- Configurable, bounded transfer processing and rollback cleanup.
 - Deterministic wallet row locking to prevent deadlocks between opposite-direction transfers and prevent double spending.
 - `PENDING`, `PROCESSED`, and `FAILED` transfer states with guarded transitions.
 - Database constraints, service-level cross-row invariants, isolated-schema PostgreSQL tests, and handler tests.
@@ -42,7 +45,7 @@ The migrations create:
 - `wallets`: text identifier and non-negative signed `BIGINT` balance.
 - `transfers`: generated UUID, source/destination wallet references, positive `BIGINT` amount, unique idempotency key, state, and optional failure reason.
 - `ledger_entries`: transfer and wallet references, `DEBIT`/`CREDIT` type, positive amount, and a uniqueness constraint on `(transfer_id, entry_type)`.
-- `idempotency_records`: unique key, original request payload, HTTP status, exact serialized response bytes, and completion time. A deferred constraint trigger prevents an incomplete reservation from being committed.
+- `idempotency_records`: unique key, original request snapshot as `BYTEA`, HTTP status, exact serialized response bytes, and completion time. A deferred constraint trigger prevents an incomplete reservation from being committed.
 - `schema_migrations`: applied migration version, filename, and SHA-256 checksum.
 
 PostgreSQL enforces row-level types, primary/foreign keys, unique keys, allowed states and entry types, positive amounts, non-negative balances, distinct transfer wallets, and one entry of each type per transfer. The service and transaction enforce invariants spanning rows: atomic debit/credit/ledger writes, matching transfer and ledger wallet directions, exactly two equal ledger entries for a successful transfer, balanced totals, valid state transitions, and no financial side effects for failures. The database constraints alone do not prove all of those cross-row rules.
@@ -50,13 +53,17 @@ PostgreSQL enforces row-level types, primary/foreign keys, unique keys, allowed 
 ## Transfer workflow
 
 1. The handler rejects malformed or oversized transport input and requires a usable idempotency key. It deliberately does not pre-validate transfer details before the service gets a chance to resolve an existing key.
-2. At PostgreSQL `READ COMMITTED`, the repository starts one transaction and atomically reserves the unique idempotency key. A conflict reads the previously stored status and response body and commits without re-running transfer side effects.
-3. For a new key, the service validates transfer details, locks both wallet rows in lexicographic ID order, and checks wallet existence, sufficient funds, and destination `BIGINT` overflow after acquiring the locks.
+2. At PostgreSQL `READ COMMITTED`, the repository starts one transaction and atomically reserves the unique idempotency key. The request snapshot is stored as `BYTEA`: unlike `JSONB`, it accepts escaped JSON NULs before conflict resolution and retains the exact marshaled bytes. A conflict reads the previously stored status and response body and commits without re-running transfer side effects.
+3. For a new key, the service validates transfer details (including rejecting NUL in wallet IDs), locks both wallet rows in lexicographic ID order, and checks wallet existence, sufficient funds, and destination `BIGINT` overflow after acquiring the locks. The wallet-ID validation is deliberately after reservation so changed details on a completed key replay the original response.
 4. It applies the debit and credit, inserts one debit and one credit ledger entry of the same amount, transitions the transfer, and stores the original HTTP status and JSON bytes—all in the same transaction.
 5. Terminal business failures store a replayable 422 response without balance or ledger changes. Infrastructure errors roll back the key reservation and financial work. If commit outcome is uncertain, the API returns a safe 503 and instructs the caller to retry using the same key.
 6. The handler forwards the service-provided status and bytes rather than re-serializing a stored response.
 
-An idempotency key is globally unique in the database and has no expiry in this assignment implementation. Keys should be treated as opaque, non-secret request identifiers.
+An idempotency key is globally unique in the database and has no expiry in this assignment implementation. Keys should be treated as opaque, non-secret request identifiers, limited to 255 UTF-8 bytes, and must not contain NUL. The API does not truncate or normalize keys.
+
+The 255-byte limit is enforced in the handler and service before database access. No new database key-length check was added, avoiding a migration failure or alteration of retained records. However, the API rejects every key longer than 255 bytes, including a key stored by an older deployment, so such a legacy record remains in the database but cannot be replayed through the updated API.
+
+The sequential migration `000010_store_idempotency_payload_as_bytes.sql` changes the request snapshot from `JSONB` to `BYTEA`. Existing JSONB snapshots are converted to their UTF-8 JSON text representation; the saved response status/body and idempotency keys are unchanged. Earlier migrations are not modified.
 
 ## Prerequisites
 
@@ -78,6 +85,7 @@ The application does not load `.env` files. Set configuration in the process env
 | `DB_SSLMODE` | `disable` | PostgreSQL SSL mode |
 | `DB_CONNECT_TIMEOUT` | `5s` | Database connection timeout |
 | `SHUTDOWN_TIMEOUT` | `10s` | Graceful HTTP shutdown timeout |
+| `TRANSFER_TIMEOUT` | `10s` | Maximum time for one transfer, including pool acquisition, idempotency waits, SQL/row locks, and commit |
 
 `DB_SSLMODE=disable` is suitable only for the stated local development setup. Choose an appropriate secure mode for any remote database.
 
@@ -164,7 +172,7 @@ go run .\cmd\server
 go run ./cmd/server
 ```
 
-The server checks database connectivity before listening, uses structured `slog` logging, and shuts down gracefully on termination signals.
+The server checks database connectivity before listening and uses structured `slog` logging. On a termination signal it first attempts graceful HTTP shutdown for `SHUTDOWN_TIMEOUT`; if that fails or times out, it force-closes the server so active request contexts are canceled. Transfer transactions roll back using an independent cleanup context capped at five seconds before the database pool is closed.
 
 ## API contract
 
@@ -331,19 +339,28 @@ try {
 
 The `ci` workflow is configured for Go 1.24.0 and an ephemeral PostgreSQL 17.12 service. It runs dependency verification, formatting, golangci-lint, vet, build, PostgreSQL integration tests, ten repetitions of concurrency tests, Linux race tests, and coverage. The integration helper is configured to fail rather than skip when `CI` is set but `RUN_POSTGRES_INTEGRATION=1` is missing.
 
-### Authenticated local verification — November 28, 2026
+### Authenticated local verification — November 29, 2026
 
 The consolidated `scripts/verify_local.ps1` run completed with **PASS: 15 checks**. The reported results were:
 
-- All 15 PostgreSQL integration tests passed.
+- All 20 top-level PostgreSQL integration tests passed.
 - PostgreSQL concurrency tests passed 10 repeated runs.
-- Overall statement coverage was 70.2%.
-- Pending migrations and migration repeatability passed.
-- Go module checksum verification, formatting, vet, build, and the complete Go test suite passed.
-- Live successful transfer, identical-payload and changed-payload replay, balanced double-entry ledger, and balance conservation passed.
-- Live insufficient-funds HTTP 422, exact terminal failure replay, unchanged balances, and zero failed-transfer ledger entries passed.
+- Overall statement coverage was 72.7%.
+- Migration application and repeatability passed.
+- Go module verification, formatting, vet, build, and the complete Go test suite passed.
+- Wallet-lock timeout, rollback, and same-key retry passed.
+- Parent request cancellation and connection-pool acquisition timeout/capacity release passed.
+- Oversized idempotency-key rejection and unsupported wallet-ID validation passed.
+- Live successful transfer, exact response replay, balanced ledger, and balance conservation passed.
+- Live insufficient-funds failure and exact failure replay passed.
 
-The above are authenticated local results from the stated date, not remote CI results. This machine's installed Go is 1.27.4; the Go 1.24.0 build has not been independently run. The remote GitHub Actions workflow, its golangci-lint job, and its Linux race-detector job have not been verified as passing. The workflow is configured to run those checks; review the actual Actions results after publishing the implementation branch.
+These are authenticated local results, not remote CI results. The local verification used Go 1.27.4 and PostgreSQL 17. Go 1.24.0 compatibility, remote GitHub Actions, golangci-lint, and the Linux race-detector job remain unverified.
+
+### Review remediation
+
+The review regression suite adds coverage for byte-based idempotency-key limits and pre-database rejection, terminal handling of NUL-containing wallet IDs, exact success/failure replay for changed payloads containing escaped NULs, bounded pool acquisition and wallet-lock waits, parent request cancellation, rollback/retry behavior, and force-close cancellation of active HTTP requests.
+
+The authenticated run also confirmed the timeout-test fixture correction: the lock-timeout case checks its own `timeout-*` wallets, while parent-cancellation assertions use that test's `cancel-*` wallets. Existing migrations 000001 through 000009 were not modified.
 
 The existing `sonarqube` workflow is preserved and depends on maintainer-controlled `SONAR_TOKEN` and `SONAR_HOST_URL` secrets and its configured self-hosted runner. Those secrets and remote workflow results are not part of this repository change; a maintainer must provision/approve them and check the actual GitHub result. No Sonar secrets are included in this repository.
 
@@ -358,7 +375,7 @@ The existing `sonarqube` workflow is preserved and depends on maintainer-control
 
 ## AI assistance disclosure
 
-The disclosure is in [AI_DISCLOSURE.md](./AI_DISCLOSURE.md), with available Copilot user prompts in [copilot-prompts.md](./ai_disclosure/copilot-prompts.md). It remains incomplete: the intended ChatGPT prompt source is not currently present, and two Copilot attachment payloads are unavailable. Do not describe the available records as a complete transcript.
+The disclosure is in [AI_DISCLOSURE.md](./AI_DISCLOSURE.md), with available Copilot user prompts in [copilot-prompts.md](./ai_disclosure/copilot-prompts.md) and remediation prompts recorded in [copilot-remediation-prompt.md](./ai_disclosure/copilot-remediation-prompt.md). It remains incomplete: the intended ChatGPT prompt source is not currently present, and two earlier Copilot attachment payloads are unavailable. Do not describe the available records as a complete transcript.
 
 ## Submit the assignment
 

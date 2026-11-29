@@ -81,6 +81,31 @@ func TestTransferHandlerRequiresUsableIdempotencyKey(t *testing.T) {
 	}
 }
 
+func TestTransferHandlerValidatesIdempotencyKeyBeforeServiceCall(t *testing.T) {
+	validKey := strings.Repeat("a", domain.MaxIdempotencyKeyBytes)
+	for _, key := range []string{
+		strings.Repeat("a", domain.MaxIdempotencyKeyBytes+1),
+		strings.Repeat("é", 128),
+		`key\u0000with-nul`,
+	} {
+		assertTransportRequestRejected(t,
+			`{"idempotencyKey":"`+key+`","fromWalletId":"a","toWalletId":"b","amount":1}`,
+			http.StatusBadRequest,
+		)
+	}
+
+	called := false
+	handler := NewTransferHandler(transferCreatorFunc(func(context.Context, domain.TransferRequest) (service.Result, error) {
+		called = true
+		return service.Result{StatusCode: http.StatusCreated, Body: []byte(`{}`)}, nil
+	}), nil)
+	response := serveTransferRequest(handler,
+		`{"idempotencyKey":"`+validKey+`","fromWalletId":"a","toWalletId":"b","amount":1}`)
+	if !called || response.Code != http.StatusCreated {
+		t.Fatalf("service called = %t, status = %d; want true and 201 for the 255-byte boundary", called, response.Code)
+	}
+}
+
 func TestTransferHandlerRejectsOversizedRequestBody(t *testing.T) {
 	body := `{"idempotencyKey":"large","extra":"` + strings.Repeat("x", maxTransferRequestBytes) + `"}`
 	assertTransportRequestRejected(t, body, http.StatusRequestEntityTooLarge)
