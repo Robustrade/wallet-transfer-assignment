@@ -13,6 +13,7 @@ package testdb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -71,10 +72,10 @@ func New(t testing.TB, opts ...Option) *pgxpool.Pool {
 	}
 	setupOnce.Do(setup)
 	if setupErr != nil {
-		if os.Getenv("REQUIRE_DOCKER") != "" {
-			t.Fatalf("test database unavailable: %v", setupErr)
+		if shouldSkip(setupErr, os.Getenv("REQUIRE_DOCKER") != "") {
+			t.Skipf("Docker is not available (set REQUIRE_DOCKER=1 to fail instead): %v", setupErr)
 		}
-		t.Skipf("test database unavailable (set REQUIRE_DOCKER=1 to fail instead): %v", setupErr)
+		t.Fatalf("test database setup failed: %v", setupErr)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -110,9 +111,29 @@ func New(t testing.TB, opts ...Option) *pgxpool.Pool {
 	return pool
 }
 
+// errDockerUnavailable marks the one setup failure that skips the tests.
+var errDockerUnavailable = errors.New("docker unavailable")
+
+// shouldSkip reports whether a setup failure skips the database tests.
+// Only an unreachable Docker daemon does, and only when REQUIRE_DOCKER is
+// unset. Anything else, such as a broken migration, fails the tests.
+func shouldSkip(err error, requireDocker bool) bool {
+	return errors.Is(err, errDockerUnavailable) && !requireDocker
+}
+
 func setup() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+
+	provider, err := testcontainers.NewDockerProvider()
+	if err == nil {
+		err = provider.Health(ctx)
+		_ = provider.Close()
+	}
+	if err != nil {
+		setupErr = fmt.Errorf("%w: %w", errDockerUnavailable, err)
+		return
+	}
 
 	ctr, err := tcpostgres.Run(ctx, image,
 		tcpostgres.WithDatabase(templateName),
