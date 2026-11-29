@@ -63,7 +63,7 @@ claim idempotency key ─► lock both wallets (lower id first, FOR NO KEY UPDAT
 |---|---|---|
 | Double spend | Row locks in a fixed order, plus `CHECK (balance >= 0)` | Predictable on busy wallets, and the database refuses an overdraft even if the code is wrong. |
 | Deadlocks | Lock wallets **before** inserting rows that reference them, with `FOR NO KEY UPDATE` | Foreign-key checks take a hidden `KEY SHARE` lock. Insert-first with `FOR UPDATE` deadlocks, which we reproduced and kept as a test. |
-| Idempotency | Key claimed with `INSERT … ON CONFLICT DO NOTHING` in the same transaction | A concurrent duplicate waits on the primary key, then replays. No in-progress state, and the guarantee survives restarts. |
+| Idempotency | Key claimed with `INSERT … ON CONFLICT DO NOTHING` in the same transaction | A concurrent duplicate waits on the primary key, then replays. No in-progress state, and the guarantee survives restarts. The database requires the stored outcome to be complete at commit, to belong to its own key, and never to change afterwards. |
 | Same request? | SHA-256 of the *parsed* request, metadata included | Whitespace and key order don't matter, and changed metadata is detected. |
 | Replay | Stored response bytes (`BYTEA`, not `JSONB`) | JSONB reorders keys. The tests caught this. |
 | Ledger | Append-only legs, money enters only from a SYSTEM wallet | The ledger always sums to zero, and corrections are new entries. |
@@ -134,7 +134,7 @@ Database tests need Docker on the runner. Without it they skip. Set `REQUIRE_DOC
 ## Assumptions and scope
 
 - Amounts are integers in minor units, each wallet has one currency, and there is no FX.
-- There is no authentication, so idempotency keys are global and kept forever. In production they would be scoped per client, with a TTL.
+- There is no authentication, so idempotency keys are global and kept forever. In production they would be scoped per client, with a TTL. Expiring keys would mean replacing the guard that forbids deleting idempotency records (migration 00008) with a retention rule, not ordinary deletes.
 - The API is synchronous: `PENDING` exists only inside the transaction and is never visible afterwards.
 - Out of scope: payment rails, fees, holds, refunds (a refund would be a compensating transfer), sharding busy wallets, an outbox, and caching. The reasons and the next steps are in [00-research §3.7](docs/design/00-research.md).
 

@@ -242,6 +242,23 @@ func TestSchema_RejectsInvalidWrites(t *testing.T) {
 				`INSERT INTO idempotency_records (key, request_hash, response_status, response_body, transfer_id)
 				 VALUES ('k1', repeat('c', 64), 422, '{}', '` + t2 + `')`},
 			foreignKey, "idempotency_records_transfer_key_fk"},
+		// A completed record is frozen; a claim can be completed once (00008).
+		{"completed idempotency response changed",
+			[]string{`UPDATE idempotency_records SET response_body = '{"changed":true}' WHERE key = 'seed'`},
+			integrityViolation, "already completed"},
+		{"completed idempotency record re-pointed at no transfer",
+			[]string{`UPDATE idempotency_records SET transfer_id = NULL WHERE key = 'seed'`},
+			integrityViolation, "already completed"},
+		{"idempotency request hash changed on a claim",
+			[]string{`INSERT INTO idempotency_records (key, request_hash) VALUES ('k10', repeat('a', 64))`,
+				`UPDATE idempotency_records SET request_hash = repeat('b', 64) WHERE key = 'k10'`},
+			integrityViolation, "immutable"},
+		{"idempotency key renamed on a claim",
+			[]string{`INSERT INTO idempotency_records (key, request_hash) VALUES ('k11', repeat('a', 64))`,
+				`UPDATE idempotency_records SET key = 'k12' WHERE key = 'k11'`},
+			integrityViolation, "immutable"},
+		{"idempotency record deleted", []string{`DELETE FROM idempotency_records WHERE key = 'seed'`}, integrityViolation, "cannot be deleted"},
+		{"idempotency records truncated", []string{`TRUNCATE idempotency_records`}, integrityViolation, "cannot be deleted"},
 		{"two records pointing at one transfer",
 			[]string{`INSERT INTO idempotency_records (key, request_hash, response_status, response_body, transfer_id)
 			          VALUES ('other', repeat('b', 64), 201, '{}', '` + t1 + `')`},

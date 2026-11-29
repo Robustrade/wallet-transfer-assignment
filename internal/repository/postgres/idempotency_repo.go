@@ -48,7 +48,8 @@ func (t *Tx) GetIdempotencyRecord(ctx context.Context, key string) (*domain.Idem
 	}
 	if status == nil {
 		// Only visible inside the claiming transaction; a committed record
-		// always has its response (enforced by the post-test invariant).
+		// always has its response (the database refuses to commit one
+		// without it, migration 00006).
 		return nil, fmt.Errorf("idempotency record %q has no stored response", key)
 	}
 	r.ResponseStatus = *status

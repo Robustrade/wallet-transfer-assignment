@@ -117,7 +117,7 @@ CREATE TABLE idempotency_records (
 
 - `response_body` is **BYTEA, not JSONB**. JSONB normalizes documents (it reorders keys and rewrites whitespace), so a replay was equivalent JSON but not the same bytes. The service tests caught this, and migration 00003 changed the type.
 - `request_hash` = SHA-256 of the canonical, parsed request, metadata included (see §4).
-- `response_*` are NULL only *inside* the transaction that claims the key. They're filled before COMMIT, and the post-test invariant asserts that no committed row has them NULL.
+- `response_*` are NULL only *inside* the transaction that claims the key. They're filled before COMMIT, and the database refuses to commit a record without them (migration 00006). After that the record is frozen (00008).
 
 ### 1.5 Triggers
 
@@ -128,8 +128,14 @@ CREATE TABLE idempotency_records (
 | `transfers_ledger_balanced` (CONSTRAINT TRIGGER, DEFERRABLE INITIALLY DEFERRED) | At COMMIT, a `PROCESSED` transfer has exactly a DEBIT on `from` and a CREDIT on `to`, each of `amount`. A `FAILED` transfer has no entries. |
 | `ledger_entries_running_balance` (BEFORE INSERT, migration 00004) | A new entry's `balance_after` equals the wallet's previous `balance_after` (0 for the first) ± `amount`, so `balance_after` is always the wallet's ledger sum. It takes the wallet's `FOR NO KEY UPDATE` lock, which the service already holds, so writers that skip the lock are serialized too. |
 | `wallets_balance_matches_ledger`, `ledger_entries_wallet_matches` (CONSTRAINT TRIGGERS, deferred, migration 00004) | At COMMIT, every wallet that was written or posted to has `balance` equal to its latest `balance_after` (0 with no entries). |
+| `ledger_entries_running_balance`, extended (migration 00005) | Also requires a new entry's `id` to be above the wallet's latest, so "latest entry" (highest id) is always the newest. |
+| `idempotency_records_completed` (CONSTRAINT TRIGGER, deferred, migration 00006) | At COMMIT, a claimed key has its response status and body. |
+| `idempotency_records_transfer_key_fk` (FOREIGN KEY, migration 00007) | `(transfer_id, key)` references `transfers (id, idempotency_key)`, so a record can only point at the transfer created under its own key. A NULL `transfer_id` (an outcome with no transfer) is not checked. |
+| `idempotency_records_guard_change`, `idempotency_records_no_truncate` (BEFORE UPDATE OR DELETE, BEFORE TRUNCATE, migration 00008) | `key`, `request_hash` and `created_at` never change; a claim can be completed once and is frozen after that; records are never deleted or truncated. |
 
-The last two were added after an independent review: the transfer check alone let an `UPDATE wallets SET balance = …` with a wrong value, such as a lost update, commit cleanly. With them, `wallets.balance = SUM(ledger)` holds for every wallet at every commit, enforced by Postgres. `TestConcurrency_DatabaseRefusesTheNaiveTransfer` races a no-lock transfer and shows the database refusing the lost updates.
+The 00004 triggers were added after an independent review: the transfer check alone let an `UPDATE wallets SET balance = …` with a wrong value, such as a lost update, commit cleanly. With them, `wallets.balance = SUM(ledger)` holds for every wallet at every commit, enforced by Postgres. `TestConcurrency_DatabaseRefusesTheNaiveTransfer` races a no-lock transfer and shows the database refusing the lost updates. Copilot's review of the PR then found that "latest entry" could be fooled by an out-of-order id, which 00005 closes.
+
+Migrations 00006 to 00008, also from the PR reviews, do the same for idempotency: a stored outcome is complete at commit, belongs to its own key, and never changes afterwards.
 
 ---
 
