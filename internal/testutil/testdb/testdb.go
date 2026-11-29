@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/client"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver "pgx" for goose
@@ -136,17 +137,68 @@ func shouldSkip(err error, requireDocker bool) bool {
 	return errors.Is(err, errDockerUnavailable) && !requireDocker
 }
 
+// checkDocker runs probe and reports any failure as errDockerUnavailable.
+// testcontainers panics from Docker host discovery when no endpoint
+// answers, so a panic here is recovered and reported the same way. Only
+// this probe is guarded: container start and migration failures are real
+// failures and are never recovered.
+func checkDocker(ctx context.Context, probe func(context.Context) error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%w: docker host discovery panicked: %v", errDockerUnavailable, r)
+		}
+	}()
+	if err := probe(ctx); err != nil {
+		return fmt.Errorf("%w: %w", errDockerUnavailable, err)
+	}
+	return nil
+}
+
+// probeDocker pings the daemon, retrying briefly so that a momentary
+// hiccup (several test binaries probing Docker Desktop at once) is not
+// mistaken for "no Docker", and then runs testcontainers' own discovery.
+// Discovery caches its first result, including a failure, for the whole
+// test binary, so it should only run once the daemon has answered.
+func probeDocker(ctx context.Context) error {
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		return fmt.Errorf("docker client: %w", err)
+	}
+	defer cli.Close()
+	for attempt := 1; ; attempt++ {
+		if _, err = cli.Ping(ctx); err == nil {
+			break
+		}
+		if attempt == 5 {
+			return fmt.Errorf("docker ping: %w", err)
+		}
+		time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
+	}
+	// Point discovery at the daemon that just answered. Without this it
+	// re-derives the host from the Docker context files, which
+	// intermittently came back empty when several test binaries started
+	// at once, and the whole binary then failed. Only this test process
+	// is affected, and an explicit DOCKER_HOST is left alone.
+	if os.Getenv("DOCKER_HOST") == "" {
+		if err := os.Setenv("DOCKER_HOST", cli.DaemonHost()); err != nil {
+			return fmt.Errorf("set DOCKER_HOST: %w", err)
+		}
+	}
+
+	provider, err := testcontainers.NewDockerProvider()
+	if err != nil {
+		return err
+	}
+	defer provider.Close()
+	return provider.Health(ctx)
+}
+
 func setup() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	provider, err := testcontainers.NewDockerProvider()
-	if err == nil {
-		err = provider.Health(ctx)
-		_ = provider.Close()
-	}
-	if err != nil {
-		setupErr = fmt.Errorf("%w: %w", errDockerUnavailable, err)
+	if err := checkDocker(ctx, probeDocker); err != nil {
+		setupErr = err
 		return
 	}
 
