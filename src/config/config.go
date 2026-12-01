@@ -1,11 +1,9 @@
 package config
 
 import (
-	"os"
 	"strconv"
-	"time"
 
-	"github.com/bytedance/sonic"
+	"github.com/caarlos0/env/v11"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/rs/zerolog/pkgerrors"
@@ -13,45 +11,22 @@ import (
 
 // var parsingError = errors.New("Error parsing")
 
-type ServerConfig struct {
-	APIServerConfig *ServerConfigAPIServer `json:"apiserver" validate:"required,dive"`
-	PostgresConfig  *ServerConfigDB        `json:"db" validate:"required,dive"`
-}
-
 type ServerConfigAPIServer struct {
 	Port string `json:"port" validate:"required"`
 }
 
-type ServerConfigDB struct {
-	DSN                   string `json:"dsn"`
-	MigrationFilePath     string `json:"migrationfilepath"`
-	ConnMaxOpen           int
-	ConnMaxIdleTimeMinute time.Duration
-	ConnMaxIdleConns      int32
+type Config struct {
+	AppPort string `env:"APP_PORT"`
+	Dsn     string `env:"DB_DSN"`
 }
 
-func GetServerConfig(jsonconfile string) (*ServerConfig, error) {
-	rawjsonbytes, err := os.ReadFile(jsonconfile)
+func GetServerConfig() (*Config, error) {
+	cfg := Config{}
+	err := env.Parse(&cfg)
 	if err != nil {
-		log.Error().Err(err).Msg("Error reading file")
-		return nil, err
+		log.Fatal().Err(err).Msg("could not parse config from environment")
 	}
-
-	var severConfig ServerConfig
-
-	err = sonic.Unmarshal(rawjsonbytes, &severConfig)
-	if err != nil {
-		log.Error().Err(err).Msg("Error unmarshalling JSON config.")
-		return nil, err
-	}
-
-	//msg, err := utils.ValidateStruct(severConfig)
-	//if err != nil {
-	//	log.Error().Err(err).Msg(msg)
-	//	return nil, err
-	//}
-
-	return &severConfig, nil
+	return &cfg, nil
 }
 
 func ConfigureZeroLog() {

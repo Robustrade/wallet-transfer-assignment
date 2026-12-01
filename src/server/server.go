@@ -5,6 +5,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
 	"wallet-transfer-assignment/config"
 	"wallet-transfer-assignment/internal/handlers"
 	"wallet-transfer-assignment/internal/middlewares"
@@ -15,25 +16,25 @@ import (
 )
 
 type Server struct {
-	Config   *config.ServerConfigAPIServer
-	FiberApp *fiber.App
+	Config   *config.Config
+	App      *fiber.App
 	Handlers handlers.RouterMap
 }
 
 func (s *Server) Setup() *Server {
-	if s.FiberApp == nil {
+	if s.App == nil {
 		log.Fatal().Msg("Server setup incorrectly!")
 	}
-	middlewares.SetupMiddlewares(s.FiberApp)
+	middlewares.SetupMiddlewares(s.App)
 
 	for path, apiFunction := range s.Handlers {
-		apigroup := s.FiberApp.Group(path)
+		apigroup := s.App.Group(path)
 		apiFunction.RegisterRoutes(apigroup)
 	}
 	return s
 }
 
-func GetServer(Config *config.ServerConfigAPIServer, FiberApp *fiber.App, Handlers handlers.RouterMap) *Server {
+func GetServer(Config *config.Config, FiberApp *fiber.App, Handlers handlers.RouterMap) *Server {
 	serv := &Server{
 		Config,
 		FiberApp,
@@ -48,19 +49,19 @@ func (s *Server) StartServer() <-chan os.Signal {
 	signal.Notify(quit, os.Interrupt, syscall.SIGINT, syscall.SIGTERM)
 
 	go func() {
-		err := s.FiberApp.Listen(s.Config.Port, //+strconv.Itoa(s.Config.Port),
+		err := s.App.Listen(s.Config.AppPort, //+strconv.Itoa(s.Config.Port),
 			fiber.ListenConfig{
 				GracefulContext: nil, // TODO: Implement graceful shutdown.
 				EnablePrefork:   false,
 			})
 		if err != nil {
-			log.Fatal().Err(err)
+			log.Fatal().Err(err).Msg("failed to listen")
 		}
 	}()
 	return quit
 }
 
-func GetFiberApplication() *fiber.App {
+func NewFiberApp() *fiber.App {
 	config := fiber.Config{
 		AppName:         "Wallet Transferer",
 		BodyLimit:       4 * 4 * 1024,

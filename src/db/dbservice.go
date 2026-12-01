@@ -4,22 +4,20 @@ import (
 	"context"
 	"fmt"
 	"time"
-	"wallet-transfer-assignment/config"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type DBService struct {
-	Config     *config.ServerConfigDB
+	DSN        string
 	dbinstance *pgxpool.Pool
 }
 
-func configureDB(config *config.ServerConfigDB) (*pgxpool.Config, error) {
-	pgConfig, err := pgxpool.ParseConfig(config.DSN)
+func configureDB(dsn string) (*pgxpool.Config, error) {
+	pgConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
-	// TODO: Remove hardcoding
 	pgConfig.MaxConns = 10
 	pgConfig.MinConns = 2
 	pgConfig.MaxConnLifetime = time.Hour
@@ -28,7 +26,7 @@ func configureDB(config *config.ServerConfigDB) (*pgxpool.Config, error) {
 }
 
 func (dbs *DBService) createNewDBInstance() (*pgxpool.Pool, error) {
-	config, err := configureDB(dbs.Config)
+	config, err := configureDB(dbs.DSN)
 	if err != nil {
 		return nil, err
 	}
@@ -60,18 +58,9 @@ func (dbs *DBService) GetDBInstance() (*pgxpool.Pool, error) {
 	return dbs.dbinstance, nil
 }
 
-func (dbs *DBService) ClearDBInstance() (bool, error) {
-	if dbs.dbinstance == nil {
-		return true, nil
-	}
-
-	dbs.dbinstance.Close()
-	return true, nil
-}
-
-func PGDBService(pgconfig *config.ServerConfigDB) *DBService {
+func NewDBService(pgconfig string) *DBService {
 	return &DBService{
-		Config:     pgconfig,
+		DSN:        pgconfig,
 		dbinstance: nil,
 	}
 }

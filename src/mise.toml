@@ -16,3 +16,5 @@ usedb = "docker exec -it walletdb psql -U root wtx"
 GOOSE_DRIVER = 'postgres'
 GOOSE_DBSTRING = 'postgres://root:secret@localhost:5432/wtx'
 GOOSE_MIGRATION_DIR = './db/migration'
+APP_PORT=':25000'
+DB_DSN='postgres://root:secret@localhost:5432/wtx'

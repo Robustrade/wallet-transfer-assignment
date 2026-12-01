@@ -8,7 +8,6 @@ package db
 import (
 	"context"
 	"time"
-
 	"uuid"
 )
 
@@ -73,10 +72,11 @@ func (q *Queries) GetTransferByIdempotencyKey(ctx context.Context, idempotencyKe
 	return &i, err
 }
 
-const updateTransferStatus = `-- name: UpdateTransferStatus :exec
+const updateTransferStatus = `-- name: UpdateTransferStatus :one
 UPDATE transfers
 SET status = $1, updated_at = $2
 WHERE id = $3 AND status = $4
+RETURNING id, idempotency_key, from_wallet_id, to_wallet_id, amount, status, created_at, updated_at
 `
 
 type UpdateTransferStatusParams struct {
@@ -86,12 +86,23 @@ type UpdateTransferStatusParams struct {
 	Status_2  string    `json:"status_2"`
 }
 
-func (q *Queries) UpdateTransferStatus(ctx context.Context, arg UpdateTransferStatusParams) error {
-	_, err := q.db.Exec(ctx, updateTransferStatus,
+func (q *Queries) UpdateTransferStatus(ctx context.Context, arg UpdateTransferStatusParams) (*Transfer, error) {
+	row := q.db.QueryRow(ctx, updateTransferStatus,
 		arg.Status,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.Status_2,
 	)
-	return err
+	var i Transfer
+	err := row.Scan(
+		&i.ID,
+		&i.IdempotencyKey,
+		&i.FromWalletID,
+		&i.ToWalletID,
+		&i.Amount,
+		&i.Status,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return &i, err
 }

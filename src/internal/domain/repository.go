@@ -13,7 +13,7 @@ type TxManager interface {
 type TransferRepository interface {
 	Transfer(ctx context.Context, idempotencyKey string, fromWalletID, toWalletID uuid.UUID, amount int64) (*Transfer, error)
 	FindTransferByIdempotencyKey(ctx context.Context, key string) (*Transfer, error)
-	UpdateTransferStatus(ctx context.Context, transferID uuid.UUID, status string) error
+	UpdateTransferStatus(ctx context.Context, transferID uuid.UUID, status string) (*Transfer, error)
 }
 
 type WalletRepository interface {

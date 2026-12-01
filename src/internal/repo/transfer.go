@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 	"uuid"
+
 	"wallet-transfer-assignment/internal/domain"
 
 	db "wallet-transfer-assignment/db/generated"
@@ -33,7 +34,7 @@ func (r *transferRepository) FindTransferByIdempotencyKey(ctx context.Context, k
 		ID:             tr.ID,
 		IdempotencyKey: tr.IdempotencyKey,
 		FromWalletID:   tr.FromWalletID,
-		ToWalletID:     tr.FromWalletID,
+		ToWalletID:     tr.ToWalletID,
 		Amount:         tr.Amount,
 		Status:         tr.Status,
 		CreatedAt:      tr.CreatedAt,
@@ -50,7 +51,7 @@ func (r *transferRepository) Transfer(ctx context.Context, idempotencyKey string
 		ID:             uuid,
 		IdempotencyKey: idempotencyKey,
 		FromWalletID:   fromWalletID,
-		ToWalletID:     fromWalletID,
+		ToWalletID:     toWalletID,
 		Amount:         amount,
 		Status:         "PENDING",
 		CreatedAt:      now,
@@ -63,7 +64,7 @@ func (r *transferRepository) Transfer(ctx context.Context, idempotencyKey string
 		ID:             tr.ID,
 		IdempotencyKey: tr.IdempotencyKey,
 		FromWalletID:   tr.FromWalletID,
-		ToWalletID:     tr.FromWalletID,
+		ToWalletID:     tr.ToWalletID,
 		Amount:         tr.Amount,
 		Status:         tr.Status,
 		CreatedAt:      tr.CreatedAt,
@@ -72,14 +73,24 @@ func (r *transferRepository) Transfer(ctx context.Context, idempotencyKey string
 	return transfer, nil
 }
 
-func (r *transferRepository) UpdateTransferStatus(ctx context.Context, transferID uuid.UUID, status string) error {
+func (r *transferRepository) UpdateTransferStatus(ctx context.Context, transferID uuid.UUID, status string) (*domain.Transfer, error) {
 	q := r.store.QueriesFrom(ctx)
 	now := time.Now()
-	err := q.UpdateTransferStatus(ctx, db.UpdateTransferStatusParams{
+	tr, err := q.UpdateTransferStatus(ctx, db.UpdateTransferStatusParams{
 		Status:    status,
 		UpdatedAt: now,
 		ID:        transferID,
 		Status_2:  "PENDING", // avoid duplication
 	})
-	return err
+	transfer := &domain.Transfer{
+		ID:             tr.ID,
+		IdempotencyKey: tr.IdempotencyKey,
+		FromWalletID:   tr.FromWalletID,
+		ToWalletID:     tr.ToWalletID,
+		Amount:         tr.Amount,
+		Status:         tr.Status,
+		CreatedAt:      tr.CreatedAt,
+		UpdatedAt:      tr.UpdatedAt,
+	}
+	return transfer, err
 }

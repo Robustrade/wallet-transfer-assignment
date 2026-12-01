@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"uuid"
+
 	"wallet-transfer-assignment/internal/domain"
 	"wallet-transfer-assignment/internal/usecase"
 
@@ -35,7 +36,7 @@ func (h *WalletHandler) CreateWallet(c fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(map[string]string{"msg": "err getting balance"})
 	}
 
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{"msg": "Wallet created succesfully.", "data": wallet})
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"wallet": wallet})
 }
 
 func (h *WalletHandler) GetBalance(c fiber.Ctx) error {

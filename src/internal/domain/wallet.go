@@ -26,6 +26,7 @@ var (
 	ErrInsufficientFunds      = errors.New("error insufficient fund")
 	ErrFundOverflow           = errors.New("error fund overflow")
 	ErrNegativeOpeningBalance = errors.New("error opening balance negative")
+	ErrWalletNonExistent      = errors.New("one or more wallets don't exist")
 )
 
 func ValidateSufficientFunds(wallets map[uuid.UUID]*Wallet, req TransferReq) error {
@@ -48,7 +49,7 @@ func (w *Wallet) CreditCheck(amount int64) error {
 }
 
 func (w *Wallet) DebitCheck(amount int64) error {
-	if w.Balance-amount <= 0 {
+	if w.Balance-amount < 0 {
 		return ErrInsufficientFunds
 	}
 	return nil

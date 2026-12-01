@@ -21,6 +21,9 @@ func NewTransferService(
 func (s *TransferService) Transfer(ctx context.Context, req domain.TransferReq) (transfer *domain.Transfer, err error) {
 	txErr := s.transactor.WithinTx(ctx, func(ctx context.Context) error {
 		transfer, err = s.doTransfer(ctx, req)
+		if errors.Is(err, domain.ErrInsufficientFunds) || errors.Is(err, domain.ErrFundOverflow) {
+			return nil // allowing commit but sending error
+		}
 		return err
 	})
 	if txErr != nil {
@@ -50,6 +53,10 @@ func (s *TransferService) doTransfer(ctx context.Context, req domain.TransferReq
 		return nil, err
 	}
 
+	if len(wallets) != 2 {
+		return nil, domain.ErrWalletNonExistent
+	}
+
 	// 3. Initiate transfer
 	transfer, err := s.tr.Transfer(ctx, req.IdempotencyKey, req.FromWalletID, req.ToWalletID, req.Amount)
 	if err != nil {
@@ -58,23 +65,42 @@ func (s *TransferService) doTransfer(ctx context.Context, req domain.TransferReq
 
 	// 4. Validate balance, mark transfer as failed if check fails and return
 	if err := domain.ValidateSufficientFunds(wallets, req); err != nil {
-		if updErr := s.tr.UpdateTransferStatus(ctx, transfer.ID, "FAILED"); updErr != nil {
+		if _, updErr := s.tr.UpdateTransferStatus(ctx, transfer.ID, "FAILED"); updErr != nil {
 			return nil, err
 		}
 		return transfer, err
 	}
 
-	// 5. Create ledger entries
-	_, err = s.le.CreateLedgerEntries(ctx, transfer)
+	// 5. Update wallet balances
+	// 5.1 Subtract from sender
+	err = s.w.UpdateWalletBalance(ctx, req.FromWalletID, -req.Amount)
 	if err != nil {
-		if updErr := s.tr.UpdateTransferStatus(ctx, transfer.ID, "FAILED"); updErr != nil {
+		if _, updErr := s.tr.UpdateTransferStatus(ctx, transfer.ID, "FAILED"); updErr != nil {
 			return nil, err
 		}
 		return transfer, nil
 	}
 
-	// 6. Update final transfer status to succesful
-	err = s.tr.UpdateTransferStatus(ctx, transfer.ID, "PROCESSED")
+	// 5.2 Add to receiver
+	err = s.w.UpdateWalletBalance(ctx, req.ToWalletID, req.Amount)
+	if err != nil {
+		if _, updErr := s.tr.UpdateTransferStatus(ctx, transfer.ID, "FAILED"); updErr != nil {
+			return nil, err
+		}
+		return transfer, nil
+	}
+
+	// 6. Create ledger entries
+	_, err = s.le.CreateLedgerEntries(ctx, transfer)
+	if err != nil {
+		if _, updErr := s.tr.UpdateTransferStatus(ctx, transfer.ID, "FAILED"); updErr != nil {
+			return nil, err
+		}
+		return transfer, nil
+	}
+
+	// 7. Update final transfer status to succesful
+	transfer, err = s.tr.UpdateTransferStatus(ctx, transfer.ID, "PROCESSED")
 	if err != nil {
 		return nil, err
 	}

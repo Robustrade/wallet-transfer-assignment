@@ -17,7 +17,7 @@ type Querier interface {
 	GetTransferByIdempotencyKey(ctx context.Context, idempotencyKey string) (*Transfer, error)
 	GetWalletBalance(ctx context.Context, id uuid.UUID) (*Wallet, error)
 	GetWalletsForUpdate(ctx context.Context, dollar_1 []uuid.UUID) ([]*Wallet, error)
-	UpdateTransferStatus(ctx context.Context, arg UpdateTransferStatusParams) error
+	UpdateTransferStatus(ctx context.Context, arg UpdateTransferStatusParams) (*Transfer, error)
 	UpdateWalletBalance(ctx context.Context, arg UpdateWalletBalanceParams) error
 }
 

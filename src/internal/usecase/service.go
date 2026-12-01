@@ -10,5 +10,5 @@ type TransferService struct {
 }
 
 type WalletService struct {
-	W domain.WalletRepository
+	w domain.WalletRepository
 }

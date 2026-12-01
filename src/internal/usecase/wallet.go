@@ -17,7 +17,7 @@ func (s *WalletService) CreateWallet(ctx context.Context, openingBalance int64) 
 	if openingBalance < 0 {
 		return nil, domain.ErrNegativeOpeningBalance
 	}
-	wallet, err := s.W.CreateWallet(ctx, openingBalance)
+	wallet, err := s.w.CreateWallet(ctx, openingBalance)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func (s *WalletService) CreateWallet(ctx context.Context, openingBalance int64) 
 }
 
 func (s *WalletService) GetWalletBalance(ctx context.Context, id uuid.UUID) (*domain.Wallet, error) {
-	wallet, err := s.W.GetWalletBalance(ctx, id)
+	wallet, err := s.w.GetWalletBalance(ctx, id)
 	if err != nil {
 		return nil, err
 	}
