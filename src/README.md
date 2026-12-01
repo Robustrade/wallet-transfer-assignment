@@ -9,10 +9,12 @@
     reason: suggested by assignment but also being an industry standard would help greatly.
   - `fiber framework` - backend framework (with semantics similar to express from node.js).
     reason: simplify HTTP request/response handling.
-  - `sqlc` -  to help compile SQL to type-safe code, have advantages of both raw SQL (speed, less complexity)
-    and ORM (type-safety)
+  - `sqlc` -  to help compile SQL to type-safe code.
+    reason: have advantages of both raw SQL (speed, less complexity) and ORM (type-safety)
   - `goose` - database migration
-- Used help of AI (`deepseek`) to:
-  - refine the tasks assigned
+    reason: having a cli tool along with a go library for migration helps testing and setup.
+- Used help of AI (`deepseek` and `qwen`) to:
+  - refine the tasks assigned.
   - research on various things: such as get a better understanding on transaction approach for double ledger entries.
   - understand how to handle sqlc in the context of clean architecture.
+  - testing strategies and approach for concurrent tests.
