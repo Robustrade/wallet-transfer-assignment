@@ -5,9 +5,9 @@
 - General idea of using clean architecture and technologies used were decided on. The technologies/libraries used along with the reasoning behind them are as follows:
   - `mise-en-place (mise)` - for environment variable management and task runner.  
     **reason**: simplifies management of environment and automating tasks for building, testing etc.
-  - `PostgreSQL` - a SQL database.
-    **reason**: suggested by assignment but also being an industry standard would help greatly.  
-  - `fiber framework` - backend framework (with semantics similar to express from node.js).
+  - `PostgreSQL` - a SQL database.  
+    **reason**: suggested by assignment but also being an industry standard would help greatly.
+  - `fiber framework` - backend framework (with semantics similar to express from node.js).  
     **reason**: simplify HTTP request/response handling.
   - `sqlc` -  to help compile SQL to type-safe code.  
     **reason**: have advantages of both raw SQL (speed, less complexity) and ORM (type-safety)
