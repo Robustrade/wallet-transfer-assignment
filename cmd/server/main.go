@@ -14,7 +14,10 @@ import (
 )
 
 func main() {
-	conn, err := db.Open("wallet.db")
+	port := getEnv("PORT", "8080")
+	dbPath := getEnv("DB_PATH", "wallet.db")
+
+	conn, err := db.Open(dbPath)
 	if err != nil {
 		fmt.Println("failed to open database:", err)
 		os.Exit(1)
@@ -29,13 +32,13 @@ func main() {
 	mux.HandleFunc("GET /wallets/{id}", handler.NewGetWalletHandler(conn))
 
 	srv := &http.Server{
-		Addr:    ":8080",
+		Addr:    ":" + port,
 		Handler: mux,
 	}
 
 	// run server in background so we can wait for shutdown signal here
 	go func() {
-		fmt.Println("server starting on :8080")
+		fmt.Println("server starting on :" + port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			fmt.Println("server error:", err)
 			os.Exit(1)
@@ -62,4 +65,11 @@ func main() {
 	// only close the database after in-flight requests have finished,
 	// so a transfer mid-transaction never loses its connection
 	conn.Close()
+}
+
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }
