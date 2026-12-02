@@ -34,7 +34,7 @@ This repository is a reusable coding assignment template for evaluating backend 
 
 Your PR branch should be named: `solution/<your-name>` (e.g., `solution/jane-doe`).
 
-## My Solution (solution/vikas)
+## My Solution
 
 Go + SQLite implementation. See the PR description for schema, idempotency, and concurrency design details.
 
