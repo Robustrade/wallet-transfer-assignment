@@ -69,7 +69,7 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	if err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// Both wallets must exist before we claim the idempotency key. A
 	// transfer row can't reference a wallet that doesn't exist (the
@@ -101,7 +101,7 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		// conn - the pool has a single connection, and conn's query would
 		// otherwise block forever waiting for the connection this open tx
 		// is still holding.
-		tx.Rollback()
+		_ = tx.Rollback()
 		existing, err := lookupExistingTransfer(ctx, conn, in)
 		return existing, false, err
 	}

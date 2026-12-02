@@ -56,7 +56,7 @@ func NewCreateWalletHandler(conn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		writeJSON(w, http.StatusCreated, walletResponse{ID: req.ID, Balance: req.Balance})
+		writeJSON(w, http.StatusCreated, walletResponse(req))
 	}
 }
 
