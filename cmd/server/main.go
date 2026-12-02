@@ -25,7 +25,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintln(w, "ok")
+		_, _ = fmt.Fprintln(w, "ok")
 	})
 	mux.HandleFunc("POST /transfers", handler.NewTransferHandler(conn))
 	mux.HandleFunc("POST /wallets", handler.NewCreateWalletHandler(conn))
@@ -64,7 +64,7 @@ func main() {
 
 	// only close the database after in-flight requests have finished,
 	// so a transfer mid-transaction never loses its connection
-	conn.Close()
+	_ = conn.Close()
 }
 
 func getEnv(key, fallback string) string {

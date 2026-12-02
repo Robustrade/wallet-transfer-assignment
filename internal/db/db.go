@@ -26,7 +26,7 @@ func Open(path string) (*sql.DB, error) {
 	conn.SetMaxOpenConns(1)
 
 	if _, err := conn.Exec(schema); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 
