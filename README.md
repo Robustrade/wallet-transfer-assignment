@@ -33,3 +33,35 @@ This repository is a reusable coding assignment template for evaluating backend 
 3. **Raise a Pull Request** back to this repository (`main` branch) with your full solution.
 
 Your PR branch should be named: `solution/<your-name>` (e.g., `solution/jane-doe`).
+
+## My Solution
+
+Go + SQLite implementation. See the PR description for schema, idempotency, and concurrency design details.
+
+### How to Run
+
+```bash
+CGO_ENABLED=1 go run ./cmd/server
+# optional: PORT=8080 DB_PATH=wallet.db go run ./cmd/server
+```
+
+Wallets are created with a separate offline tool, not through the API (so the server has no way to create money):
+
+```bash
+CGO_ENABLED=1 go run ./cmd/seed w1=100 w2=0   # uses DB_PATH, default wallet.db
+```
+
+Requires `gcc` (the SQLite driver uses cgo). The SQLite driver is vendored under `vendor/`; `go build`/`go test` pick it up automatically, no extra flags needed.
+
+Endpoints:
+- `POST /transfers` — `{"idempotencyKey", "fromWalletId", "toWalletId", "amount"}`
+- `GET /wallets/{id}`
+- `GET /health`
+
+### How to Test
+
+```bash
+CGO_ENABLED=1 go test ./... -race -cover
+```
+
+19 tests across repository, service, and handler layers, including idempotency-retry, idempotency-conflict, insufficient-funds, missing-wallet, ledger-balance, a 30-goroutine concurrency test, and a same-key concurrent-retry test.
