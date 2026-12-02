@@ -27,10 +27,12 @@ type TransferInput struct {
 	Amount         int64
 }
 
+// validate checks everything except the idempotency key itself, which
+// is validated separately and earlier (see ExecuteTransfer) - a reused
+// key must be checked before these field-level rules run, so a retry
+// with invalid parameters is reported as a 409 conflict rather than
+// whatever validation error the new parameters happen to trigger.
 func (in TransferInput) validate() error {
-	if in.IdempotencyKey == "" {
-		return fmt.Errorf("%w: idempotencyKey is required", ErrInvalidInput)
-	}
 	if in.FromWalletID == "" || in.ToWalletID == "" {
 		return fmt.Errorf("%w: fromWalletId and toWalletId are required", ErrInvalidInput)
 	}
@@ -77,8 +79,8 @@ func (in TransferInput) hash() string {
 // (false means an existing result was returned for a repeated
 // idempotencyKey), and an error.
 func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*domain.Transfer, bool, error) {
-	if err := in.validate(); err != nil {
-		return nil, false, err
+	if in.IdempotencyKey == "" {
+		return nil, false, fmt.Errorf("%w: idempotencyKey is required", ErrInvalidInput)
 	}
 
 	id, err := newID("tr")
@@ -95,9 +97,9 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	// Check the idempotency key before validating anything else about
 	// the request. This has to come first: if a key is reused with
 	// different (even invalid) parameters, the caller should see a 409
-	// conflict, not whichever unrelated validation happens to fail
-	// first on the new parameters (e.g. a nonexistent wallet id would
-	// otherwise produce a 404 instead of the correct 409).
+	// conflict, not whichever unrelated validation error the new
+	// parameters happen to trigger (e.g. a negative amount would
+	// otherwise produce a 400 instead of the correct 409).
 	existing, err := repository.GetTransferByIdempotencyKey(ctx, tx, in.IdempotencyKey)
 	if err == nil {
 		_ = tx.Rollback()
@@ -107,6 +109,11 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		return existing, false, nil
 	}
 	if !errors.Is(err, repository.ErrTransferNotFound) {
+		return nil, false, err
+	}
+
+	// Genuinely new key: now validate the rest of the input.
+	if err := in.validate(); err != nil {
 		return nil, false, err
 	}
 
