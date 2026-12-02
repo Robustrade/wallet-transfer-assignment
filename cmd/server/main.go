@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -38,9 +39,16 @@ func main() {
 		mux.HandleFunc("POST /wallets", handler.NewCreateWalletHandler(conn))
 	}
 
+	// every request context derives from requestCtx, so on a forced
+	// shutdown we can cancel it: in-flight transactions abort and roll
+	// back, which releases their connections and lets conn.Close return.
+	requestCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+
 	srv := &http.Server{
-		Addr:    ":" + port,
-		Handler: mux,
+		Addr:        ":" + port,
+		Handler:     mux,
+		BaseContext: func(net.Listener) context.Context { return requestCtx },
 	}
 
 	// run server in background so we can wait for shutdown signal here
@@ -64,13 +72,16 @@ func main() {
 	defer cancel()
 
 	if err := srv.Shutdown(ctx); err != nil {
-		fmt.Println("forced shutdown:", err)
+		fmt.Println("graceful shutdown timed out, forcing:", err)
+		cancelRequests()
+		_ = srv.Close()
 	} else {
 		fmt.Println("server stopped cleanly")
 	}
 
-	// only close the database after in-flight requests have finished,
-	// so a transfer mid-transaction never loses its connection
+	// only close the database after in-flight requests have finished
+	// (or been cancelled above), so a transfer mid-transaction never
+	// loses its connection and Close can't block forever
 	_ = conn.Close()
 }
 
