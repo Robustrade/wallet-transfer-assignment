@@ -43,15 +43,18 @@ Go + SQLite implementation. See the PR description for schema, idempotency, and 
 ```bash
 CGO_ENABLED=1 go run ./cmd/server
 # optional: PORT=8080 DB_PATH=wallet.db go run ./cmd/server
-# to also seed wallets via POST /wallets (off by default, see below):
-ENABLE_WALLET_SEEDING=true CGO_ENABLED=1 go run ./cmd/server
+```
+
+Wallets are created with a separate offline tool, not through the API (so the server has no way to create money):
+
+```bash
+CGO_ENABLED=1 go run ./cmd/seed w1=100 w2=0   # uses DB_PATH, default wallet.db
 ```
 
 Requires `gcc` (the SQLite driver uses cgo). The SQLite driver is vendored under `vendor/`; `go build`/`go test` pick it up automatically, no extra flags needed.
 
 Endpoints:
 - `POST /transfers` — `{"idempotencyKey", "fromWalletId", "toWalletId", "amount"}`
-- `POST /wallets` — `{"id", "balance"}` — only mounted when `ENABLE_WALLET_SEEDING=true`. It's an unauthenticated minting operation, not part of the transfer API, so it's opt-in and meant for local testing/seeding only.
 - `GET /wallets/{id}`
 - `GET /health`
 
