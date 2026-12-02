@@ -83,11 +83,6 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		return nil, false, fmt.Errorf("%w: idempotencyKey is required", ErrInvalidInput)
 	}
 
-	id, err := newID("tr")
-	if err != nil {
-		return nil, false, err
-	}
-
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
@@ -112,8 +107,14 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		return nil, false, err
 	}
 
-	// Genuinely new key: now validate the rest of the input.
+	// Genuinely new key: now validate the rest of the input. The id is
+	// generated only here, so a retry of an existing key never depends
+	// on crypto/rand.
 	if err := in.validate(); err != nil {
+		return nil, false, err
+	}
+	id, err := newID("tr")
+	if err != nil {
 		return nil, false, err
 	}
 

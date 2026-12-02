@@ -64,4 +64,4 @@ Endpoints:
 CGO_ENABLED=1 go test ./... -race -cover
 ```
 
-18 tests across repository, service, and handler layers, including idempotency-retry, idempotency-conflict, insufficient-funds, missing-wallet, ledger-balance, a 30-goroutine concurrency test, and a same-key concurrent-retry test.
+19 tests across repository, service, and handler layers, including idempotency-retry, idempotency-conflict, insufficient-funds, missing-wallet, ledger-balance, a 30-goroutine concurrency test, and a same-key concurrent-retry test.
