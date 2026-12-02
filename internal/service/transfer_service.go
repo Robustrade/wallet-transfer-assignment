@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -42,8 +43,19 @@ func (in TransferInput) validate() error {
 	return nil
 }
 
+// hash fingerprints the request parameters so a reused idempotencyKey
+// with different parameters can be detected. It is JSON-encoded rather
+// than delimiter-joined: a plain "from|to|amount" string is not
+// injective for unrestricted wallet ids (e.g. from="a|b", to="c" would
+// collide with from="a", to="b|c"), which could let a conflicting
+// retry be silently accepted as the original request.
 func (in TransferInput) hash() string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d", in.FromWalletID, in.ToWalletID, in.Amount)))
+	data, _ := json.Marshal(struct {
+		From   string `json:"from"`
+		To     string `json:"to"`
+		Amount int64  `json:"amount"`
+	}{in.FromWalletID, in.ToWalletID, in.Amount})
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -52,10 +64,14 @@ func (in TransferInput) hash() string {
 //
 // Everything happens in one database transaction: the PENDING claim,
 // the balance changes, the ledger entries, and the final status. If the
-// transfer can't complete (insufficient funds), any partial balance
-// change is compensated before committing, so the transaction always
-// ends in a consistent state - either PROCESSED with balances moved
-// and ledger entries written, or FAILED with balances unchanged.
+// transfer can't complete for a known business reason (insufficient
+// funds, an overflowed balance), any partial balance change is
+// compensated before committing, so the transaction always ends in a
+// consistent state - either PROCESSED with balances moved and ledger
+// entries written, or FAILED with balances unchanged. An unexpected
+// (non-business) error aborts the whole transaction instead of
+// committing FAILED, so the idempotency key is never permanently
+// burned by a transient infrastructure problem.
 //
 // Returns the transfer, whether it was newly created by this call
 // (false means an existing result was returned for a repeated
@@ -65,11 +81,34 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		return nil, false, err
 	}
 
+	id, err := newID("tr")
+	if err != nil {
+		return nil, false, err
+	}
+
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Check the idempotency key before validating anything else about
+	// the request. This has to come first: if a key is reused with
+	// different (even invalid) parameters, the caller should see a 409
+	// conflict, not whichever unrelated validation happens to fail
+	// first on the new parameters (e.g. a nonexistent wallet id would
+	// otherwise produce a 404 instead of the correct 409).
+	existing, err := repository.GetTransferByIdempotencyKey(ctx, tx, in.IdempotencyKey)
+	if err == nil {
+		_ = tx.Rollback()
+		if existing.RequestHash != in.hash() {
+			return nil, false, ErrIdempotencyConflict
+		}
+		return existing, false, nil
+	}
+	if !errors.Is(err, repository.ErrTransferNotFound) {
+		return nil, false, err
+	}
 
 	// Both wallets must exist before we claim the idempotency key. A
 	// transfer row can't reference a wallet that doesn't exist (the
@@ -85,7 +124,7 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	}
 
 	transfer := domain.Transfer{
-		ID:             newID("tr"),
+		ID:             id,
 		IdempotencyKey: in.IdempotencyKey,
 		RequestHash:    in.hash(),
 		FromWalletID:   in.FromWalletID,
@@ -96,11 +135,11 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 
 	err = repository.CreateTransfer(ctx, tx, transfer)
 	if isUniqueConstraintErr(err) {
-		// idempotency key already claimed by an earlier request. Roll back
-		// now (not just via the deferred call) before querying through
-		// conn - the pool has a single connection, and conn's query would
-		// otherwise block forever waiting for the connection this open tx
-		// is still holding.
+		// Defense in depth: with a single-connection pool every
+		// transaction fully commits or rolls back before the next one
+		// can even begin, so the lookup above should already catch a
+		// repeated key. This remains as a fallback in case that
+		// serialization assumption ever changes.
 		_ = tx.Rollback()
 		existing, err := lookupExistingTransfer(ctx, conn, in)
 		return existing, false, err
@@ -112,7 +151,13 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	// attempt the money movement
 	debitErr := repository.DebitWallet(ctx, tx, in.FromWalletID, in.Amount)
 	if debitErr != nil {
-		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed); err != nil {
+		if !isBusinessFailure(debitErr) {
+			// transient/infra error: abort entirely rather than
+			// permanently burning the idempotency key on a failure
+			// that a retry could plausibly succeed at.
+			return nil, false, debitErr
+		}
+		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed, debitErr.Error()); err != nil {
 			return nil, false, err
 		}
 		return &transfer, true, debitErr
@@ -120,11 +165,14 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 
 	creditErr := repository.CreditWallet(ctx, tx, in.ToWalletID, in.Amount)
 	if creditErr != nil {
+		if !isBusinessFailure(creditErr) {
+			return nil, false, creditErr
+		}
 		// compensate the debit so the net balance change is zero
 		if err := repository.CreditWallet(ctx, tx, in.FromWalletID, in.Amount); err != nil {
 			return nil, false, err
 		}
-		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed); err != nil {
+		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed, creditErr.Error()); err != nil {
 			return nil, false, err
 		}
 		return &transfer, true, creditErr
@@ -140,18 +188,30 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	}); err != nil {
 		return nil, false, err
 	}
-	if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusProcessed); err != nil {
+	if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusProcessed, ""); err != nil {
 		return nil, false, err
 	}
 
 	return &transfer, true, nil
 }
 
-// finalizeTransfer sets the given status, re-reads the row so the
-// caller gets the real DB-generated timestamps, and commits - so the
-// returned transfer always reflects exactly what's in the database.
-func finalizeTransfer(ctx context.Context, tx *sql.Tx, transfer *domain.Transfer, status domain.TransferStatus) error {
-	if err := repository.UpdateTransferStatus(ctx, tx, transfer.ID, status); err != nil {
+// isBusinessFailure reports whether err is a known, expected business
+// outcome (as opposed to an unexpected infrastructure error). Only
+// these are safe to commit as a FAILED transfer - anything else means
+// we don't actually know whether the operation can be retried safely,
+// so the caller aborts the transaction instead.
+func isBusinessFailure(err error) bool {
+	return errors.Is(err, repository.ErrInsufficientFunds) ||
+		errors.Is(err, repository.ErrWalletNotFound) ||
+		errors.Is(err, repository.ErrBalanceOverflow)
+}
+
+// finalizeTransfer sets the given status and failure reason, re-reads
+// the row so the caller gets the real DB-generated timestamps, and
+// commits - so the returned transfer always reflects exactly what's in
+// the database. reason should be "" for anything other than FAILED.
+func finalizeTransfer(ctx context.Context, tx *sql.Tx, transfer *domain.Transfer, status domain.TransferStatus, reason string) error {
+	if err := repository.UpdateTransferStatus(ctx, tx, transfer.ID, status, reason); err != nil {
 		return err
 	}
 	fresh, err := repository.GetTransferByID(ctx, tx, transfer.ID)

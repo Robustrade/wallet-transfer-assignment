@@ -16,6 +16,7 @@ type Transfer struct {
 	ToWalletID     string
 	Amount         int64
 	Status         TransferStatus
+	FailureReason  string
 	CreatedAt      string
 	UpdatedAt      string
 }

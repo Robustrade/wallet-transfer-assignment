@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS transfers (
     to_wallet_id TEXT NOT NULL REFERENCES wallets(id),
     amount INTEGER NOT NULL CHECK (amount > 0),
     status TEXT NOT NULL CHECK (status IN ('PENDING','PROCESSED','FAILED')),
+    failure_reason TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );

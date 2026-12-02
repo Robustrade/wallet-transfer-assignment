@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 
-	"wallet-transfer-service/internal/domain"
 	"wallet-transfer-service/internal/repository"
 	"wallet-transfer-service/internal/service"
 )
@@ -74,7 +73,10 @@ func NewTransferHandler(conn *sql.DB) http.HandlerFunc {
 		// At this point transfer is never nil: either it processed, or it
 		// failed for a business reason (e.g. insufficient funds) and was
 		// still recorded - that's a successful API call returning a
-		// FAILED transfer resource, not an HTTP error.
+		// FAILED transfer resource, not an HTTP error. The reason comes
+		// from the persisted record, not the transient err, so a replay
+		// of the same idempotencyKey reports the same reason as the
+		// original response rather than an empty one.
 		resp := transferResponse{
 			ID:             transfer.ID,
 			IdempotencyKey: transfer.IdempotencyKey,
@@ -82,11 +84,9 @@ func NewTransferHandler(conn *sql.DB) http.HandlerFunc {
 			ToWalletID:     transfer.ToWalletID,
 			Amount:         transfer.Amount,
 			Status:         string(transfer.Status),
+			Reason:         transfer.FailureReason,
 			CreatedAt:      transfer.CreatedAt,
 			UpdatedAt:      transfer.UpdatedAt,
-		}
-		if transfer.Status == domain.StatusFailed && err != nil {
-			resp.Reason = err.Error()
 		}
 
 		status := http.StatusOK
