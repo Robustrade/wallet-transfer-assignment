@@ -8,13 +8,25 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"wallet-transfer-service/internal/db"
+	"wallet-transfer-service/internal/handler"
 )
 
 func main() {
+	conn, err := db.Open("wallet.db")
+	if err != nil {
+		fmt.Println("failed to open database:", err)
+		os.Exit(1)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "ok")
 	})
+	mux.HandleFunc("POST /transfers", handler.NewTransferHandler(conn))
+	mux.HandleFunc("POST /wallets", handler.NewCreateWalletHandler(conn))
+	mux.HandleFunc("GET /wallets/{id}", handler.NewGetWalletHandler(conn))
 
 	srv := &http.Server{
 		Addr:    ":8080",
@@ -46,4 +58,8 @@ func main() {
 	} else {
 		fmt.Println("server stopped cleanly")
 	}
+
+	// only close the database after in-flight requests have finished,
+	// so a transfer mid-transaction never loses its connection
+	conn.Close()
 }

@@ -52,19 +52,22 @@ func (in TransferInput) hash() string {
 //
 // Everything happens in one database transaction: the PENDING claim,
 // the balance changes, the ledger entries, and the final status. If the
-// transfer can't complete (insufficient funds, missing wallet), any
-// partial balance change is compensated before committing, so the
-// transaction always ends in a consistent state - either PROCESSED
-// with balances moved and ledger entries written, or FAILED with
-// balances unchanged. There is no half-applied state.
-func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*domain.Transfer, error) {
+// transfer can't complete (insufficient funds), any partial balance
+// change is compensated before committing, so the transaction always
+// ends in a consistent state - either PROCESSED with balances moved
+// and ledger entries written, or FAILED with balances unchanged.
+//
+// Returns the transfer, whether it was newly created by this call
+// (false means an existing result was returned for a repeated
+// idempotencyKey), and an error.
+func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*domain.Transfer, bool, error) {
 	if err := in.validate(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer tx.Rollback()
 
@@ -75,10 +78,10 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	// bad wallet id never creates a transfer row at all, and is safe
 	// to retry once the caller fixes the id.
 	if _, err := repository.GetWallet(ctx, tx, in.FromWalletID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if _, err := repository.GetWallet(ctx, tx, in.ToWalletID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	transfer := domain.Transfer{
@@ -99,63 +102,63 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		// otherwise block forever waiting for the connection this open tx
 		// is still holding.
 		tx.Rollback()
-		return lookupExistingTransfer(ctx, conn, in)
+		existing, err := lookupExistingTransfer(ctx, conn, in)
+		return existing, false, err
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// attempt the money movement
 	debitErr := repository.DebitWallet(ctx, tx, in.FromWalletID, in.Amount)
 	if debitErr != nil {
-		if err := failTransfer(ctx, tx, transfer.ID); err != nil {
-			return nil, err
+		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed); err != nil {
+			return nil, false, err
 		}
-		transfer.Status = domain.StatusFailed
-		return &transfer, debitErr
+		return &transfer, true, debitErr
 	}
 
 	creditErr := repository.CreditWallet(ctx, tx, in.ToWalletID, in.Amount)
 	if creditErr != nil {
 		// compensate the debit so the net balance change is zero
 		if err := repository.CreditWallet(ctx, tx, in.FromWalletID, in.Amount); err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		if err := failTransfer(ctx, tx, transfer.ID); err != nil {
-			return nil, err
+		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed); err != nil {
+			return nil, false, err
 		}
-		transfer.Status = domain.StatusFailed
-		return &transfer, creditErr
+		return &transfer, true, creditErr
 	}
 
 	if err := repository.InsertLedgerEntry(ctx, tx, domain.LedgerEntry{
 		TransferID: transfer.ID, WalletID: in.FromWalletID, Type: domain.EntryDebit, Amount: in.Amount,
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := repository.InsertLedgerEntry(ctx, tx, domain.LedgerEntry{
 		TransferID: transfer.ID, WalletID: in.ToWalletID, Type: domain.EntryCredit, Amount: in.Amount,
 	}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if err := repository.UpdateTransferStatus(ctx, tx, transfer.ID, domain.StatusProcessed); err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusProcessed); err != nil {
+		return nil, false, err
 	}
 
-	transfer.Status = domain.StatusProcessed
-	return &transfer, nil
+	return &transfer, true, nil
 }
 
-// failTransfer marks the transfer FAILED and commits, so the failure
-// is recorded even though the requested movement didn't happen.
-func failTransfer(ctx context.Context, tx *sql.Tx, transferID string) error {
-	if err := repository.UpdateTransferStatus(ctx, tx, transferID, domain.StatusFailed); err != nil {
+// finalizeTransfer sets the given status, re-reads the row so the
+// caller gets the real DB-generated timestamps, and commits - so the
+// returned transfer always reflects exactly what's in the database.
+func finalizeTransfer(ctx context.Context, tx *sql.Tx, transfer *domain.Transfer, status domain.TransferStatus) error {
+	if err := repository.UpdateTransferStatus(ctx, tx, transfer.ID, status); err != nil {
 		return err
 	}
+	fresh, err := repository.GetTransferByID(ctx, tx, transfer.ID)
+	if err != nil {
+		return err
+	}
+	*transfer = *fresh
 	return tx.Commit()
 }
 
