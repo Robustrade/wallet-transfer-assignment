@@ -202,6 +202,7 @@ func TestIntegration(t *testing.T) {
 func NoNegativeBalanceCheck(t *testing.T, wallet *domain.Wallet) {
 	bal := GetWalletBalance(t, wallet.ID)
 	assert.GreaterOrEqualf(t, bal, int64(0), "wallet balance is negative for %+v", wallet.ID)
+	t.Logf("wallet bal %d", bal)
 }
 
 func DBConsistency(t *testing.T) {
@@ -210,7 +211,22 @@ func DBConsistency(t *testing.T) {
 	query := `SELECT COALESCE(sum(amount) FILTER (WHERE transfer_type = 'DEBIT'), 0),
 		       COALESCE(sum(amount) FILTER (WHERE transfer_type = 'CREDIT'), 0)
 		  		 FROM ledger_entries`
-	pgdb.QueryRow(ctx, query, &totalDebit, &totalCredit)
+	pgdb.QueryRow(ctx, query).Scan(&totalDebit, &totalCredit)
 	t.Logf("debit %d, credit %d", totalDebit, totalCredit)
+	query = `SELECT wallet_id, transfer_type, amount FROM ledger_entries`
+	rows, _ := pgdb.Query(ctx, query)
+	defer rows.Close()
+	for rows.Next() {
+		val := struct {
+			WalletID     uuid.UUID
+			TransferType string
+			Amount       int64
+		}{}
+		err := rows.Scan(&val.WalletID, &val.TransferType, &val.Amount)
+		if err != nil {
+			assert.NoError(t, err, "row scan failed")
+		}
+		t.Logf("Row: %v\n", val)
+	}
 	assert.Equal(t, totalCredit, totalDebit, "balance mismatch")
 }
