@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
     transfer_id TEXT NOT NULL REFERENCES transfers(id),
     wallet_id TEXT NOT NULL REFERENCES wallets(id),
     type TEXT NOT NULL CHECK (type IN ('DEBIT','CREDIT')),
-    amount INTEGER NOT NULL CHECK (amount > 0),
+    amount INTEGER NOT NULL CHECK (amount >= 0),
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 

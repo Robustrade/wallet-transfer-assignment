@@ -204,63 +204,112 @@ func TestExecuteTransfer_LedgerBalances(t *testing.T) {
 	}
 }
 
-// TestLedgerEntries_ScopedToProcessedTransfers pins down who gets
-// ledger entries: a PROCESSED transfer always has exactly two
-// (balanced), and a FAILED transfer - whether it never touched the
-// balance (insufficient funds) or had its debit compensated back
-// (overflow on credit) - always has zero, because nothing was
-// durably moved for it.
-func TestLedgerEntries_ScopedToProcessedTransfers(t *testing.T) {
+// TestLedgerEntries_EveryTransferHasTwoBalancedEntries checks the
+// contract that every transfer - PROCESSED or FAILED - has exactly two
+// balanced entries. A FAILED transfer's entries are zero-amount, so the
+// ledger still reconciles with wallet balances.
+func TestLedgerEntries_EveryTransferHasTwoBalancedEntries(t *testing.T) {
 	ctx := context.Background()
 	conn := openTestDB(t)
 	seedWallets(t, conn)
-
-	processed, _, err := service.ExecuteTransfer(ctx, conn, service.TransferInput{
-		IdempotencyKey: "processed", FromWalletID: "w1", ToWalletID: "w2", Amount: 40,
-	})
-	if err != nil {
-		t.Fatalf("processed transfer: %v", err)
-	}
-	count, err := repository.CountLedgerEntriesByTransfer(ctx, conn, processed.ID)
-	if err != nil {
-		t.Fatalf("count ledger entries: %v", err)
-	}
-	if count != 2 {
-		t.Errorf("PROCESSED transfer has %d ledger entries, want 2", count)
-	}
-
-	failed, _, err := service.ExecuteTransfer(ctx, conn, service.TransferInput{
-		IdempotencyKey: "failed-insufficient", FromWalletID: "w1", ToWalletID: "w2", Amount: 99999,
-	})
-	if !errors.Is(err, repository.ErrInsufficientFunds) {
-		t.Fatalf("err = %v, want ErrInsufficientFunds", err)
-	}
-	count, err = repository.CountLedgerEntriesByTransfer(ctx, conn, failed.ID)
-	if err != nil {
-		t.Fatalf("count ledger entries: %v", err)
-	}
-	if count != 0 {
-		t.Errorf("FAILED (insufficient funds) transfer has %d ledger entries, want 0", count)
-	}
-
 	if err := repository.CreateWallet(ctx, conn, "big1", math.MaxInt64-5); err != nil {
 		t.Fatalf("seed big1: %v", err)
 	}
 	if err := repository.CreateWallet(ctx, conn, "big2", math.MaxInt64-5); err != nil {
 		t.Fatalf("seed big2: %v", err)
 	}
-	overflowed, _, err := service.ExecuteTransfer(ctx, conn, service.TransferInput{
-		IdempotencyKey: "failed-overflow", FromWalletID: "big1", ToWalletID: "big2", Amount: 10,
-	})
-	if !errors.Is(err, repository.ErrBalanceOverflow) {
-		t.Fatalf("err = %v, want ErrBalanceOverflow", err)
+
+	cases := []struct {
+		name       string
+		in         service.TransferInput
+		wantStatus domain.TransferStatus
+		wantAmount int64
+	}{
+		{"processed", service.TransferInput{IdempotencyKey: "ok", FromWalletID: "w1", ToWalletID: "w2", Amount: 40}, domain.StatusProcessed, 40},
+		{"insufficient funds", service.TransferInput{IdempotencyKey: "nsf", FromWalletID: "w1", ToWalletID: "w2", Amount: 99999}, domain.StatusFailed, 0},
+		{"overflow", service.TransferInput{IdempotencyKey: "ovf", FromWalletID: "big1", ToWalletID: "big2", Amount: 10}, domain.StatusFailed, 0},
 	}
-	count, err = repository.CountLedgerEntriesByTransfer(ctx, conn, overflowed.ID)
-	if err != nil {
-		t.Fatalf("count ledger entries: %v", err)
+	for _, c := range cases {
+		tr, _, _ := service.ExecuteTransfer(ctx, conn, c.in)
+		if tr == nil || tr.Status != c.wantStatus {
+			t.Fatalf("%s: got %+v, want status %s", c.name, tr, c.wantStatus)
+		}
+		count, err := repository.CountLedgerEntriesByTransfer(ctx, conn, tr.ID)
+		if err != nil {
+			t.Fatalf("%s: count entries: %v", c.name, err)
+		}
+		if count != 2 {
+			t.Errorf("%s: %d ledger entries, want 2", c.name, count)
+		}
+		var debit, credit int64
+		err = conn.QueryRowContext(ctx, `SELECT
+			COALESCE(SUM(CASE WHEN type='DEBIT' THEN amount END),0),
+			COALESCE(SUM(CASE WHEN type='CREDIT' THEN amount END),0)
+			FROM ledger_entries WHERE transfer_id = ?`, tr.ID).Scan(&debit, &credit)
+		if err != nil {
+			t.Fatalf("%s: sum entries: %v", c.name, err)
+		}
+		if debit != c.wantAmount || credit != c.wantAmount {
+			t.Errorf("%s: debit %d credit %d, want both %d", c.name, debit, credit, c.wantAmount)
+		}
 	}
-	if count != 0 {
-		t.Errorf("FAILED (overflow) transfer has %d ledger entries, want 0", count)
+}
+
+// TestExecuteTransfer_ConcurrentSameKey fires many simultaneous requests
+// with the SAME idempotency key and checks exactly one creates the
+// transfer, everyone sees the same transfer, and money moves once.
+func TestExecuteTransfer_ConcurrentSameKey(t *testing.T) {
+	ctx := context.Background()
+	conn := openTestDB(t)
+	seedWallets(t, conn)
+
+	const callers = 20
+	in := service.TransferInput{IdempotencyKey: "same-key", FromWalletID: "w1", ToWalletID: "w2", Amount: 40}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ids := map[string]bool{}
+	statuses := map[domain.TransferStatus]bool{}
+	createdCount := 0
+
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tr, created, err := service.ExecuteTransfer(ctx, conn, in)
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			ids[tr.ID] = true
+			statuses[tr.Status] = true
+			if created {
+				createdCount++
+			}
+		}()
+	}
+	wg.Wait()
+
+	if createdCount != 1 {
+		t.Errorf("created by %d callers, want exactly 1", createdCount)
+	}
+	if len(ids) != 1 || len(statuses) != 1 || !statuses[domain.StatusProcessed] {
+		t.Errorf("callers saw %d transfer ids and statuses %v, want one id and PROCESSED", len(ids), statuses)
+	}
+
+	w1, _ := repository.GetWallet(ctx, conn, "w1")
+	w2, _ := repository.GetWallet(ctx, conn, "w2")
+	if w1.Balance != 60 || w2.Balance != 40 {
+		t.Errorf("balances = %d, %d, want 60, 40 (money must move once)", w1.Balance, w2.Balance)
+	}
+	var entries int
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM ledger_entries`).Scan(&entries); err != nil {
+		t.Fatalf("count entries: %v", err)
+	}
+	if entries != 2 {
+		t.Errorf("ledger has %d entries, want 2", entries)
 	}
 }
 

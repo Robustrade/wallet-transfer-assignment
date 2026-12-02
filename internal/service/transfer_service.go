@@ -155,17 +155,12 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		return nil, false, err
 	}
 
-	// attempt the money movement. Neither failure branch below inserts
-	// ledger entries: the ledger records money that actually moved, and
-	// in both cases it didn't - the insufficient-funds/overflow case
-	// never debited anything, and the credit-failure case debits and
-	// then compensates it back inside this same transaction, so the net
-	// effect (and everything durably committed) is zero movement. A
-	// FAILED transfer therefore always has zero ledger entries, and a
-	// PROCESSED transfer always has exactly the two below; the
-	// "every transfer produces two balanced ledger entries" invariant
-	// is scoped to PROCESSED transfers, and TestLedgerEntries_ScopedToProcessedTransfers
-	// enforces both halves of that.
+	// every transfer gets exactly two balanced ledger entries. A PROCESSED
+	// transfer records the real amount; a FAILED one records zero-amount
+	// entries, since no money durably moved (the debit never happened, or
+	// was compensated back in this same transaction). That keeps the
+	// ledger balanced and reconcilable with wallet balances while still
+	// leaving an audit row pair for every attempt.
 	debitErr := repository.DebitWallet(ctx, tx, in.FromWalletID, in.Amount)
 	if debitErr != nil {
 		if !isBusinessFailure(debitErr) {
@@ -173,6 +168,9 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 			// permanently burning the idempotency key on a failure
 			// that a retry could plausibly succeed at.
 			return nil, false, debitErr
+		}
+		if err := recordLedger(ctx, tx, transfer, 0); err != nil {
+			return nil, false, err
 		}
 		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed, debitErr.Error()); err != nil {
 			return nil, false, err
@@ -189,20 +187,16 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		if err := repository.CreditWallet(ctx, tx, in.FromWalletID, in.Amount); err != nil {
 			return nil, false, err
 		}
+		if err := recordLedger(ctx, tx, transfer, 0); err != nil {
+			return nil, false, err
+		}
 		if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusFailed, creditErr.Error()); err != nil {
 			return nil, false, err
 		}
 		return &transfer, true, creditErr
 	}
 
-	if err := repository.InsertLedgerEntry(ctx, tx, domain.LedgerEntry{
-		TransferID: transfer.ID, WalletID: in.FromWalletID, Type: domain.EntryDebit, Amount: in.Amount,
-	}); err != nil {
-		return nil, false, err
-	}
-	if err := repository.InsertLedgerEntry(ctx, tx, domain.LedgerEntry{
-		TransferID: transfer.ID, WalletID: in.ToWalletID, Type: domain.EntryCredit, Amount: in.Amount,
-	}); err != nil {
+	if err := recordLedger(ctx, tx, transfer, in.Amount); err != nil {
 		return nil, false, err
 	}
 	if err := finalizeTransfer(ctx, tx, &transfer, domain.StatusProcessed, ""); err != nil {
@@ -210,6 +204,18 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 	}
 
 	return &transfer, true, nil
+}
+
+// recordLedger writes the transfer's DEBIT and CREDIT entry pair.
+func recordLedger(ctx context.Context, tx *sql.Tx, t domain.Transfer, amount int64) error {
+	if err := repository.InsertLedgerEntry(ctx, tx, domain.LedgerEntry{
+		TransferID: t.ID, WalletID: t.FromWalletID, Type: domain.EntryDebit, Amount: amount,
+	}); err != nil {
+		return err
+	}
+	return repository.InsertLedgerEntry(ctx, tx, domain.LedgerEntry{
+		TransferID: t.ID, WalletID: t.ToWalletID, Type: domain.EntryCredit, Amount: amount,
+	})
 }
 
 // isBusinessFailure reports whether err is a known, expected business

@@ -7,10 +7,10 @@ const (
 	EntryCredit EntryType = "CREDIT"
 )
 
-// LedgerEntry records money that actually moved between wallets. Every
-// PROCESSED transfer produces exactly two balanced entries (one DEBIT,
-// one CREDIT, same amount). A FAILED transfer produces none: nothing
-// in it was ever durably moved, so there is nothing to ledger.
+// LedgerEntry is one side of a transfer's double entry. Every transfer
+// produces exactly two balanced entries (one DEBIT, one CREDIT, same
+// amount). A PROCESSED transfer carries the real amount; a FAILED one
+// carries zero, because no money durably moved.
 type LedgerEntry struct {
 	ID         int64
 	TransferID string
