@@ -22,3 +22,12 @@ func SumLedgerByWallet(ctx context.Context, q Querier, walletID string) (debit i
 	err = row.Scan(&debit, &credit)
 	return
 }
+
+// CountLedgerEntriesByTransfer returns how many ledger rows exist for a
+// transfer - 2 for a PROCESSED transfer, 0 for a FAILED one.
+func CountLedgerEntriesByTransfer(ctx context.Context, q Querier, transferID string) (int, error) {
+	var count int
+	err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM ledger_entries WHERE transfer_id = ?`, transferID).Scan(&count)
+	return count, err
+}

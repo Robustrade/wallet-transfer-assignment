@@ -155,7 +155,17 @@ func ExecuteTransfer(ctx context.Context, conn *sql.DB, in TransferInput) (*doma
 		return nil, false, err
 	}
 
-	// attempt the money movement
+	// attempt the money movement. Neither failure branch below inserts
+	// ledger entries: the ledger records money that actually moved, and
+	// in both cases it didn't - the insufficient-funds/overflow case
+	// never debited anything, and the credit-failure case debits and
+	// then compensates it back inside this same transaction, so the net
+	// effect (and everything durably committed) is zero movement. A
+	// FAILED transfer therefore always has zero ledger entries, and a
+	// PROCESSED transfer always has exactly the two below; the
+	// "every transfer produces two balanced ledger entries" invariant
+	// is scoped to PROCESSED transfers, and TestLedgerEntries_ScopedToProcessedTransfers
+	// enforces both halves of that.
 	debitErr := repository.DebitWallet(ctx, tx, in.FromWalletID, in.Amount)
 	if debitErr != nil {
 		if !isBusinessFailure(debitErr) {
