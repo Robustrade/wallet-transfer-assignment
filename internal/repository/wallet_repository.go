@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 
 	"wallet-transfer-service/internal/domain"
 )
 
 var ErrInsufficientFunds = errors.New("insufficient funds")
 var ErrWalletNotFound = errors.New("wallet not found")
+var ErrBalanceOverflow = errors.New("balance would overflow")
 
 func CreateWallet(ctx context.Context, q Querier, id string, balance int64) error {
 	_, err := q.ExecContext(ctx,
@@ -56,10 +58,16 @@ func DebitWallet(ctx context.Context, q Querier, id string, amount int64) error 
 	return nil
 }
 
+// CreditWallet raises the balance only if doing so won't overflow int64.
+// SQLite silently promotes an overflowed integer addition to a floating
+// point value (its CHECK (balance >= 0) still passes on that float), so
+// the upper bound is enforced here, in the same atomic statement as the
+// write, rather than relying on SQLite to catch it.
 func CreditWallet(ctx context.Context, q Querier, id string, amount int64) error {
+	maxAllowedBalance := math.MaxInt64 - amount
 	res, err := q.ExecContext(ctx,
 		`UPDATE wallets SET balance = balance + ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ?`, amount, id)
+		 WHERE id = ? AND balance <= ?`, amount, id, maxAllowedBalance)
 	if err != nil {
 		return err
 	}
@@ -68,7 +76,11 @@ func CreditWallet(ctx context.Context, q Querier, id string, amount int64) error
 		return err
 	}
 	if rows == 0 {
-		return ErrWalletNotFound
+		// either wallet does not exist or crediting it would overflow
+		if _, lookupErr := GetWallet(ctx, q, id); lookupErr != nil {
+			return lookupErr
+		}
+		return ErrBalanceOverflow
 	}
 	return nil
 }
