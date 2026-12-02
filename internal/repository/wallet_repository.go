@@ -6,17 +6,35 @@ import (
 	"errors"
 	"math"
 
+	"github.com/mattn/go-sqlite3"
+
 	"wallet-transfer-service/internal/domain"
 )
 
 var ErrInsufficientFunds = errors.New("insufficient funds")
 var ErrWalletNotFound = errors.New("wallet not found")
+var ErrWalletExists = errors.New("wallet already exists")
 var ErrBalanceOverflow = errors.New("balance would overflow")
 
 func CreateWallet(ctx context.Context, q Querier, id string, balance int64) error {
 	_, err := q.ExecContext(ctx,
 		`INSERT INTO wallets (id, balance) VALUES (?, ?)`, id, balance)
+	if isDuplicateKeyErr(err) {
+		return ErrWalletExists
+	}
 	return err
+}
+
+// isDuplicateKeyErr covers both codes SQLite uses for a repeated key: a
+// repeated PRIMARY KEY (wallets.id) reports ErrConstraintPrimaryKey,
+// not ErrConstraintUnique.
+func isDuplicateKeyErr(err error) bool {
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) {
+		return sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey ||
+			sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique
+	}
+	return false
 }
 
 func GetWallet(ctx context.Context, q Querier, id string) (*domain.Wallet, error) {

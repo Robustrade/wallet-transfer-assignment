@@ -73,3 +73,16 @@ func TestDebitWalletNotFound(t *testing.T) {
 		t.Fatalf("err = %v, want ErrWalletNotFound", err)
 	}
 }
+
+func TestCreateWallet_DuplicateID(t *testing.T) {
+	ctx := context.Background()
+	conn := openTestDB(t)
+
+	if err := repository.CreateWallet(ctx, conn, "w1", 10); err != nil {
+		t.Fatalf("first create: %v", err)
+	}
+	err := repository.CreateWallet(ctx, conn, "w1", 20)
+	if !errors.Is(err, repository.ErrWalletExists) {
+		t.Fatalf("err = %v, want ErrWalletExists", err)
+	}
+}
