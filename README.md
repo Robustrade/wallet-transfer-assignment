@@ -1,35 +1,88 @@
-# Wallet Transfer Assignment Repository
+# Wallet Transfer Service
 
-This repository is a reusable coding assignment template for evaluating backend engineers on wallet transfers, idempotency, concurrency control, and double-entry ledger design.
+A Go/PostgreSQL service implementing [`ASSIGNMENT.md`](./ASSIGNMENT.md):
+idempotent wallet transfers, stored balances, a double-entry ledger, explicit
+transfer states, and concurrency-safe debits. See
+[`docs/DESIGN.md`](./docs/DESIGN.md) for the consistency model and tradeoffs.
 
-## Included
+## Run
 
-- `ASSIGNMENT.md` - candidate-facing prompt
-- `.github/pull_request_template.md` - required PR structure
-- `.github/workflows/ci.yml` - lint, format, test placeholder workflow
-- `.github/workflows/sonarqube.yml` - SonarQube pull request analysis
-- `.github/copilot-instructions.md` - repository-level Copilot review guidance
-- `evaluation_guide.md` - reviewer rubric
-- `branch-protection-checklist.md` - GitHub setup checklist
+Docker with Compose is the only runtime requirement:
 
-## Intended use
+```shell
+docker compose up --build
+```
 
-1. Mark this repository as a GitHub template repository.
-2. Create one private repository per candidate from the template.
-3. Add the candidate as a collaborator.
-4. Ask them to submit via a pull request into `main`.
-5. Enable required checks, SonarQube, and Copilot review in GitHub.
+The API listens on `http://localhost:8080`.
 
-## Notes
+Create two wallets:
 
-- Copilot automatic pull request review is configured in GitHub repository or organization settings, not purely through files in the repo.
-- The `copilot-instructions.md` file included here provides repository-specific review guidance once Copilot review is enabled.
-- The CI workflow is language-agnostic by default and expects you to set the `LINT_CMD`, `FORMAT_CHECK_CMD`, and `TEST_CMD` repository variables or replace the commands directly.
+```shell
+curl -X POST http://localhost:8080/wallets \
+  -H "Content-Type: application/json" \
+  -d '{"id":"wallet_1","balance":1000}'
 
-## How to Submit Assignment
+curl -X POST http://localhost:8080/wallets \
+  -H "Content-Type: application/json" \
+  -d '{"id":"wallet_2","balance":0}'
+```
 
-1. **Fork this repository** to your own GitHub account.
-2. Complete the assignment described in [`ASSIGNMENT.md`](./ASSIGNMENT.md).
-3. **Raise a Pull Request** back to this repository (`main` branch) with your full solution.
+Transfer 100 minor units:
 
-Your PR branch should be named: `solution/<your-name>` (e.g., `solution/jane-doe`).
+```shell
+curl -i -X POST http://localhost:8080/transfers \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idempotencyKey":"abc123",
+    "fromWalletId":"wallet_1",
+    "toWalletId":"wallet_2",
+    "amount":100
+  }'
+```
+
+Repeating that request returns the byte-for-byte stored result and includes
+`Idempotent-Replayed: true`. Reusing `abc123` with different transfer fields
+returns `409 Conflict`.
+
+Read a balance:
+
+```shell
+curl http://localhost:8080/wallets/wallet_1
+```
+
+## Develop and test
+
+Go 1.24 is required. Integration tests start PostgreSQL 16 through
+testcontainers, so Docker must be running.
+
+```shell
+go test -race ./...
+gofmt -l .
+go vet ./...
+golangci-lint run ./...
+```
+
+The supplied CI workflow runs these checks directly with `CGO_ENABLED=1`.
+
+## API
+
+- `POST /transfers` — transfer a positive integer amount in minor units.
+  Success is `201`; insufficient funds and self-transfers are `422`; a missing
+  wallet is `404`; an idempotency conflict is `409`.
+- `POST /wallets` — create a wallet from
+  `{"id":"wallet_1","balance":1000}`. This setup endpoint keeps the assignment
+  runnable.
+- `GET /wallets/{id}` — read a wallet and its balance.
+- `GET /healthz` — process health (not database readiness).
+
+## Key guarantees
+
+- One PostgreSQL transaction covers idempotency, wallet balance updates,
+  transfer state, and both ledger entries.
+- A durable idempotency record stores the request hash and original HTTP result.
+- `SELECT ... FOR UPDATE` locks both wallets in ID order, preventing overspending
+  and opposite-direction deadlocks.
+- Database checks and unique constraints reinforce non-negative balances,
+  transfer states, and one debit/credit type per transfer.
+- `PENDING` never commits externally: each committed transfer is `PROCESSED` or
+  `FAILED`.
