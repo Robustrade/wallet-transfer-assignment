@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/domain"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/repository"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/domain"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/repository"
 )
 
 var ErrInvalidWallet = errors.New("invalid wallet")

@@ -1,4 +1,4 @@
-module github.com/KavyaPeraka/wallet-transfer-assignment
+module github.com/vidyadharbusam/wallet-transfer-assignment
 
 go 1.24
 

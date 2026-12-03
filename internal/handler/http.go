@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/domain"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/repository"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/service"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/domain"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/repository"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/service"
 )
 
 const maxRequestBody = 1 << 20

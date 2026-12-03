@@ -12,8 +12,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/domain"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/repository"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/domain"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/repository"
 )
 
 var ErrInvalidRequest = errors.New("invalid transfer request")

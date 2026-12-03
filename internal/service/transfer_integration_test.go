@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	database "github.com/KavyaPeraka/wallet-transfer-assignment/db"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/domain"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/repository"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
+	database "github.com/vidyadharbusam/wallet-transfer-assignment/db"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/domain"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/repository"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/service"
 )
 
 var (

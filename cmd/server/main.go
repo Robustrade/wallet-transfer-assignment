@@ -10,11 +10,11 @@ import (
 	"syscall"
 	"time"
 
-	database "github.com/KavyaPeraka/wallet-transfer-assignment/db"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/handler"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/repository"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/service"
 	"github.com/jackc/pgx/v5/pgxpool"
+	database "github.com/vidyadharbusam/wallet-transfer-assignment/db"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/handler"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/repository"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/service"
 )
 
 func main() {

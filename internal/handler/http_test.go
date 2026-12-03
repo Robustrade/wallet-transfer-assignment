@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/handler"
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/service"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/handler"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/service"
 )
 
 func TestTransferRejectsUnknownJSONFields(t *testing.T) {

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/KavyaPeraka/wallet-transfer-assignment/internal/domain"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vidyadharbusam/wallet-transfer-assignment/internal/domain"
 )
 
 var (
