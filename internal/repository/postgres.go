@@ -178,7 +178,7 @@ func (t *Tx) CompleteIdempotency(
 		UPDATE idempotency_records
 		SET response_status = $2, response_body = $3, completed_at = now()
 		WHERE idempotency_key = $1 AND completed_at IS NULL
-	`, key, status, string(body))
+	`, key, status, body)
 	if err != nil {
 		return fmt.Errorf("complete idempotency record: %w", err)
 	}

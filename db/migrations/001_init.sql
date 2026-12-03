@@ -39,11 +39,88 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 CREATE INDEX IF NOT EXISTS ledger_entries_wallet_idx
     ON ledger_entries (wallet_id, created_at DESC);
 
+CREATE OR REPLACE FUNCTION enforce_transfer_ledger_balance()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    checked_transfer_id text;
+    transfer_status text;
+    source_wallet text;
+    destination_wallet text;
+    transfer_amount bigint;
+    total_entries integer;
+    matching_debits integer;
+    matching_credits integer;
+BEGIN
+    IF TG_TABLE_NAME = 'transfers' THEN
+        checked_transfer_id := COALESCE(NEW.id, OLD.id);
+    ELSE
+        checked_transfer_id := COALESCE(NEW.transfer_id, OLD.transfer_id);
+    END IF;
+
+    SELECT status, from_wallet_id, to_wallet_id, amount
+    INTO transfer_status, source_wallet, destination_wallet, transfer_amount
+    FROM transfers
+    WHERE id = checked_transfer_id;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT
+        count(*),
+        count(*) FILTER (
+            WHERE entry_type = 'DEBIT'
+              AND wallet_id = source_wallet
+              AND amount = transfer_amount
+        ),
+        count(*) FILTER (
+            WHERE entry_type = 'CREDIT'
+              AND wallet_id = destination_wallet
+              AND amount = transfer_amount
+        )
+    INTO total_entries, matching_debits, matching_credits
+    FROM ledger_entries
+    WHERE transfer_id = checked_transfer_id;
+
+    IF transfer_status = 'PROCESSED' THEN
+        IF total_entries <> 2 OR matching_debits <> 1 OR matching_credits <> 1 THEN
+            RAISE EXCEPTION
+                'processed transfer % must have one matching debit and credit',
+                checked_transfer_id
+                USING ERRCODE = '23514';
+        END IF;
+    ELSIF total_entries <> 0 THEN
+        RAISE EXCEPTION
+            'non-processed transfer % cannot have ledger entries',
+            checked_transfer_id
+            USING ERRCODE = '23514';
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS transfers_ledger_balance ON transfers;
+CREATE CONSTRAINT TRIGGER transfers_ledger_balance
+AFTER INSERT OR UPDATE ON transfers
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION enforce_transfer_ledger_balance();
+
+DROP TRIGGER IF EXISTS ledger_entries_balance ON ledger_entries;
+CREATE CONSTRAINT TRIGGER ledger_entries_balance
+AFTER INSERT OR UPDATE OR DELETE ON ledger_entries
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW
+EXECUTE FUNCTION enforce_transfer_ledger_balance();
+
 CREATE TABLE IF NOT EXISTS idempotency_records (
     idempotency_key  text PRIMARY KEY,
     request_hash     text NOT NULL,
     response_status  integer,
-    response_body    jsonb,
+    response_body    bytea,
     created_at       timestamptz NOT NULL DEFAULT now(),
     completed_at     timestamptz,
     CHECK (

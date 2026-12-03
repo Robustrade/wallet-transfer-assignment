@@ -72,7 +72,7 @@ func setupDatabase(t *testing.T) *pgxpool.Pool {
 		testSetupErr = database.Migrate(ctx, testPool)
 	})
 	if testSetupErr != nil {
-		t.Skipf("PostgreSQL container unavailable: %v", testSetupErr)
+		t.Fatalf("set up PostgreSQL container: %v", testSetupErr)
 	}
 	if testPool == nil {
 		t.Fatal("test database was not initialized")
@@ -95,7 +95,7 @@ func newServices(t *testing.T) (*service.TransferService, *service.WalletService
 func seedWallets(t *testing.T, wallets *service.WalletService, values ...domain.Wallet) {
 	t.Helper()
 	for _, wallet := range values {
-		if err := wallets.Create(context.Background(), wallet); err != nil {
+		if _, err := wallets.Create(context.Background(), wallet); err != nil {
 			t.Fatalf("create wallet %s: %v", wallet.ID, err)
 		}
 	}
@@ -356,5 +356,29 @@ func TestSelfTransferFailsWithoutLedgerEntries(t *testing.T) {
 	_ = pool.QueryRow(context.Background(), "SELECT count(*) FROM ledger_entries").Scan(&ledgerCount)
 	if ledgerCount != 0 {
 		t.Fatalf("ledger count = %d, want 0", ledgerCount)
+	}
+}
+
+func TestDatabaseRejectsProcessedTransferWithoutBalancedLedger(t *testing.T) {
+	_, wallets, pool := newServices(t)
+	seedWallets(t, wallets,
+		domain.Wallet{ID: "source", Balance: 100},
+		domain.Wallet{ID: "destination", Balance: 0},
+	)
+	tx, err := pool.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin transaction: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	_, err = tx.Exec(context.Background(), `
+		INSERT INTO transfers (
+			id, idempotency_key, from_wallet_id, to_wallet_id, amount, status
+		) VALUES ('invalid-transfer', 'invalid-ledger', 'source', 'destination', 10, 'PROCESSED')
+	`)
+	if err != nil {
+		t.Fatalf("insert invalid transfer: %v", err)
+	}
+	if err := tx.Commit(context.Background()); err == nil {
+		t.Fatal("commit succeeded, want deferred ledger constraint violation")
 	}
 }

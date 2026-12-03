@@ -36,6 +36,9 @@ self-contained for evaluation.
 
 The ledger is append-only. Balance updates and ledger writes occur in the same
 database transaction, so neither representation can commit without the other.
+A deferred constraint trigger also rejects a commit unless a `PROCESSED`
+transfer has exactly one matching source debit and destination credit (and a
+non-processed transfer has no ledger entries).
 
 ## Transaction and concurrency strategy
 
