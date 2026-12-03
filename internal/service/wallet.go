@@ -19,12 +19,15 @@ func NewWalletService(store *repository.Store) *WalletService {
 	return &WalletService{store: store}
 }
 
-func (s *WalletService) Create(ctx context.Context, wallet domain.Wallet) error {
+func (s *WalletService) Create(ctx context.Context, wallet domain.Wallet) (domain.Wallet, error) {
 	wallet.ID = strings.TrimSpace(wallet.ID)
 	if wallet.ID == "" || wallet.Balance < 0 {
-		return ErrInvalidWallet
+		return domain.Wallet{}, ErrInvalidWallet
 	}
-	return s.store.CreateWallet(ctx, wallet)
+	if err := s.store.CreateWallet(ctx, wallet); err != nil {
+		return domain.Wallet{}, err
+	}
+	return wallet, nil
 }
 
 func (s *WalletService) Get(ctx context.Context, id string) (domain.Wallet, error) {

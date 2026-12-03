@@ -72,7 +72,7 @@ func (a *API) createWallet(response http.ResponseWriter, request *http.Request) 
 		return
 	}
 	wallet := domain.Wallet{ID: input.ID, Balance: input.Balance}
-	err := a.wallets.Create(request.Context(), wallet)
+	wallet, err := a.wallets.Create(request.Context(), wallet)
 	switch {
 	case errors.Is(err, service.ErrInvalidWallet):
 		writeError(response, http.StatusBadRequest, "INVALID_WALLET",
