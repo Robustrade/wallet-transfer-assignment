@@ -62,12 +62,7 @@ go vet ./...
 golangci-lint run ./...
 ```
 
-Useful repository variables for the supplied CI workflow:
-
-- `LINT_CMD=golangci-lint run ./...`
-- `FORMAT_CHECK_CMD=test -z "$(gofmt -l .)"`
-- `TEST_CMD=go test -race ./...`
-- `CGO_ENABLED=1`
+The supplied CI workflow runs these checks directly with `CGO_ENABLED=1`.
 
 ## API
 
