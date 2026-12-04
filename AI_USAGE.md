@@ -6,7 +6,7 @@ I used OpenAI Codex desktop to inspect the assignment, propose the architecture 
 
 I directed the scope and approved implementation and repository actions in stages
 
-A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the hardening commit authorization, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
+A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the audit-hardening fix request, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
 
 ## User prompts (chronological)
 
@@ -190,7 +190,7 @@ This answered the explicit approval question about uploading the full solution d
 ### 27. Audit fixes request
 
 ```text
-fix
+help fix
 
 1. **Ambiguous JSON amounts are accepted — medium priority.**
    In handler.go (line 60), duplicate fields aren’t rejected. I reproduced:
@@ -211,12 +211,6 @@ fix
 ```
 
 The final prompt's Markdown links referred to internal/httpapi/handler.go, internal/transfer/service_integration_test.go, and migrations/001_init.sql in this repository; link presentation and code emphasis have been normalized in the prompt record.
-
-### 28. Hardening commit authorization
-
-```text
-commit changes
-```
 
 ## Submission review
 
