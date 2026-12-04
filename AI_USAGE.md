@@ -8,7 +8,7 @@ Rahul's personal AI-usage statement (supplied by Rahul):
 
 > I use AI for feature planning and design, writing TRDs and RFCs with business requirement and existing codebase wiki knowledge, daily coding tasks (JIRA), perform peer code reviews, and debugging production incidents with logs and codebase wiki knowledge.
 
-A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the concurrency/regression rerun request, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
+A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the Unicode-fix commit authorization, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
 
 ## User prompts (chronological)
 
@@ -125,10 +125,42 @@ done
 ### 18. Personal AI-usage statement and test rerun request
 
 ```text
-My AI usage statement: **I use AI for feature planning and design, writing TRDs and RFCs with business requirement and existing codebase wiki knowledge, daily coding tasks (JIRA), perform peer code reviews, and debugging production incidents with logs and codebase wiki knowledge.**
+**I used OpenAI Codex as a development assistant for this assignment. I first asked it to review the requirements and propose an implementation and testing plan before writing code. I discussed design choices, including idempotency, concurrency control, ledger consistency, soft deletion, and amount representation.
+
+Codex helped implement the Go service and PostgreSQL schema, write unit and integration tests, run concurrency tests, race detection, fuzzing, formatting, lint, and vulnerability checks, and prepare documentation. It also helped reproduce and fix the malformed Unicode issue identified during PR review.
+
+I directed the scope and approved implementation and repository actions in stages.**
 
 
 do we have concurrency tests and regression tests, perform them
+```
+
+### 19. Static checks request
+
+```text
+have we completed go vet,
+
+- `golangci-lint run ./...`
+- `gofmt -l .`
+```
+
+### 20. Unicode validation fix and amount-type question
+
+```text
+first fix the malformed Unicode validation
+should we make amount as decimal type ? does the assignment recommend anything regarding amount ?
+```
+
+### 21. Project-specific AI-usage wording
+
+```text
+recommend me the AI usage as in how we used AI/Codex in this project -
+```
+
+### 22. Local commit authorization
+
+```text
+just commit the changes
 ```
 
 ## Submission review

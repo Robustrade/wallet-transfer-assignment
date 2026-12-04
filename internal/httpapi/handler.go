@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -9,7 +10,10 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strconv"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/RahulN12/wallet-transfer-assignment/internal/domain"
 	"github.com/RahulN12/wallet-transfer-assignment/internal/postgres"
@@ -47,19 +51,15 @@ func New(service Creator, logger *slog.Logger) http.Handler {
 			fail(415, "unsupported_media_type", "Content-Type must be application/json")
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
-		decoder := json.NewDecoder(r.Body)
-		decoder.DisallowUnknownFields()
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 		var req domain.Request
-		err = decoder.Decode(&req)
 		if err == nil {
-			var extra any
-			if tailErr := decoder.Decode(&extra); tailErr != io.EOF {
-				if tailErr == nil {
-					err = errors.New("trailing JSON")
-				} else {
-					err = tailErr
-				}
+			if !validJSONUnicode(raw) {
+				err = errors.New("invalid JSON or Unicode")
+			} else {
+				decoder := json.NewDecoder(bytes.NewReader(raw))
+				decoder.DisallowUnknownFields()
+				err = decoder.Decode(&req)
 			}
 		}
 		if err != nil {
@@ -94,4 +94,37 @@ func New(service Creator, logger *slog.Logger) http.Handler {
 		respond(result.Status, result.Body)
 	})
 	return mux
+}
+
+// encoding/json replaces malformed Unicode with U+FFFD, which can collapse
+// distinct idempotency keys. Check the bounded raw document before decoding it.
+func validJSONUnicode(data []byte) bool {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return false
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		i++ // Skip a non-Unicode escape, including an escaped backslash.
+		if data[i] != 'u' {
+			continue
+		}
+		// json.Valid guarantees four hex digits for each Unicode escape.
+		code, _ := strconv.ParseUint(string(data[i+1:i+5]), 16, 16)
+		i += 4
+		if !utf16.IsSurrogate(rune(code)) {
+			continue
+		}
+		// A high surrogate must be immediately followed by a low surrogate.
+		if code >= 0xdc00 || i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+			return false
+		}
+		low, _ := strconv.ParseUint(string(data[i+3:i+7]), 16, 16)
+		if low < 0xdc00 || low > 0xdfff {
+			return false
+		}
+		i += 6
+	}
+	return true
 }

@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -386,7 +387,11 @@ func TestHTTPWithRealDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() {
+			if err := resp.Body.Close(); err != nil {
+				t.Errorf("close response body: %v", err)
+			}
+		}()
 		data, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -553,6 +558,60 @@ func TestDevelopmentSeedNeverResetsBalances(t *testing.T) {
 	exec(t, pool, string(seed))
 	if count(t, pool, "SELECT balance FROM wallets WHERE id='wallet_1'") != 9900 || count(t, pool, "SELECT balance FROM wallets WHERE id='wallet_2'") != 5100 {
 		t.Fatal("seed reset transferred balances")
+	}
+	invariants(t, pool)
+}
+
+func TestMalformedUnicodeCannotReserveKey(t *testing.T) {
+	s, pool := setup(t)
+	server := httptest.NewServer(httpapi.New(s, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer server.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
+	send := func(key string) (int, []byte) {
+		t.Helper()
+		body := `{"idempotencyKey":"` + key + `","fromWalletId":"a","toWalletId":"b","amount":10}`
+		resp, err := client.Post(server.URL+"/transfers", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := resp.Body.Close(); err != nil {
+				t.Errorf("close body: %v", err)
+			}
+		}()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, data
+	}
+	for _, key := range []string{`\ud800`, `\ud801`, `\udc00`, string([]byte{0xff})} {
+		if status, body := send(key); status != 400 {
+			t.Fatalf("malformed key accepted: %d %s", status, body)
+		}
+	}
+	if count(t, pool, "SELECT count(*) FROM idempotency_records") != 0 || count(t, pool, "SELECT count(*) FROM transfers") != 0 || count(t, pool, "SELECT balance FROM wallets WHERE id='a'") != 100 {
+		t.Fatal("malformed Unicode had database effects")
+	}
+	// A genuine replacement character is valid and must not collide with rejected input.
+	status, body := send(`\ufffd`)
+	if status != 201 {
+		t.Fatalf("valid replacement rune rejected: %d %s", status, body)
+	}
+	replayStatus, replayBody := send("�")
+	if replayStatus != status || !bytes.Equal(body, replayBody) {
+		t.Fatal("valid equivalent Unicode did not replay")
+	}
+	pairStatus, pairBody := send(`\ud83d\ude00`)
+	if pairStatus != 201 {
+		t.Fatalf("valid pair rejected: %d %s", pairStatus, pairBody)
+	}
+	pairReplayStatus, pairReplayBody := send("😀")
+	if pairReplayStatus != pairStatus || !bytes.Equal(pairBody, pairReplayBody) {
+		t.Fatal("valid surrogate pair did not replay")
+	}
+	if count(t, pool, "SELECT count(*) FROM idempotency_records") != 2 {
+		t.Fatal("unexpected key reservations")
 	}
 	invariants(t, pool)
 }

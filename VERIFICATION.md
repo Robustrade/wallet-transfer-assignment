@@ -57,6 +57,14 @@ go test -tags=integration -race -count=1 -timeout=120s \
 
 Both invocations used the isolated PostgreSQL 14.23 test cluster and TEST_DATABASE_URL. Machine-readable reports are saved locally under ignored coverage/. The tests exercised application commit 7dd2fb3; subsequent changes only update disclosure and verification documentation. The test cluster was stopped after the rerun.
 
+## Malformed Unicode validation fix
+
+The new regression tests first reproduced the review finding: encoding/json replaced malformed Unicode and the service accepted the resulting identifiers. The HTTP handler now reads at most 4096 bytes, checks JSON syntax and raw UTF-8, and rejects unpaired or reversed surrogate escapes before decoding or invoking the service. Valid surrogate pairs, literal U+FFFD, and literal backslash-u text remain supported. Amount representation is unchanged.
+
+Handler regression tests cover malformed values in all three identifier fields. A real PostgreSQL HTTP test proves rejected keys reserve no idempotency record and move no funds, while valid equivalent Unicode encodings replay the same result.
+
+The complete unit/integration suite passed with race detection and uncached results; machine-readable output is in ignored coverage/unicode-fix.json. Combined coverage is **86.9%**, with **100%** coverage of the Unicode validator. A 3-second, two-worker fuzz run completed **45,759 executions** without failure. Formatting, go vet, and golangci-lint with integration build tags passed with zero issues. The earlier response-body close warning in the integration helper is also fixed locally. This verification preceded the local commit. These changes have not been pushed.
+
 ## Before submission
 
 Review the implementation and this record, including Rahul's supplied personal AI-usage statement in AI_USAGE.md, and append later user prompts before final evaluation. The implementation has been committed and pushed, and PR #237 is open against upstream main.
