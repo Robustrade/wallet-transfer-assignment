@@ -1,0 +1,26 @@
+# Run against the seeded development database. Repeat the first request to verify replay.
+@baseUrl = http://127.0.0.1:8080
+
+### Process transfer: 201
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{"idempotencyKey":"manual-example-1","fromWalletId":"wallet_1","toWalletId":"wallet_2","amount":100}
+
+### Same key, changed payload: 409
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{"idempotencyKey":"manual-example-1","fromWalletId":"wallet_1","toWalletId":"wallet_2","amount":101}
+
+### Insufficient funds: 422; repeat returns same failed transfer
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{"idempotencyKey":"manual-failure-1","fromWalletId":"wallet_1","toWalletId":"wallet_2","amount":9223372036854775807}
+
+### Invalid input: 400, no key claim
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{"idempotencyKey":"manual-invalid-1","fromWalletId":"wallet_1","toWalletId":"wallet_1","amount":100}

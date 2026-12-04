@@ -1,64 +1,42 @@
 name: ci
-
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
-
+    branches: [main, 'solution/**']
 permissions:
   contents: read
-
 jobs:
   lint-format-test:
-    name: lint-format-test
-    runs-on: [actions_runner_dev_new]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: wallet
+          POSTGRES_PASSWORD: wallet_ci_only
+          POSTGRES_DB: wallet_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U wallet -d wallet_test"
+          --health-interval 2s --health-timeout 2s --health-retries 15
     env:
-      LINT_CMD: ${{ vars.LINT_CMD }}
-      FORMAT_CHECK_CMD: ${{ vars.FORMAT_CHECK_CMD }}
-      TEST_CMD: ${{ vars.TEST_CMD }}
-      CGO_ENABLED: ${{ vars.CGO_ENABLED }}
+      TEST_DATABASE_URL: postgres://wallet:wallet_ci_only@localhost:5432/wallet_test?sslmode=disable
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Check OS
-        run: cat /etc/os-release
-
-      - name: Install gcc
-        run: sudo apt-get update && sudo apt-get install -y gcc
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
-
-      - name: Install golangci-lint
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $HOME/.local/bin v1.64.8 echo "$HOME/.local/bin" >> $GITHUB_PATH
-
-      - name: Validate commands configured
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -n "${LINT_CMD:-}" || { echo "Missing repository variable LINT_CMD"; exit 1; }
-          test -n "${FORMAT_CHECK_CMD:-}" || { echo "Missing repository variable FORMAT_CHECK_CMD"; exit 1; }
-          test -n "${TEST_CMD:-}" || { echo "Missing repository variable TEST_CMD"; exit 1; }
-
-      - name: Run lint
-        shell: bash
-        run: |
-          set -euo pipefail
-          eval "$LINT_CMD"
-
-      - name: Run format check
-        shell: bash
-        run: |
-          set -euo pipefail
-          eval "$FORMAT_CHECK_CMD"
-
-      - name: Run tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          eval "$TEST_CMD"
+          go-version: '1.26.11'
+          cache: true
+      - run: go mod download
+      - uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8.0.0
+        with:
+          version: v2.15.0
+          args: --build-tags=integration
+      - run: make check
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: go-coverage
+          path: coverage/integration.out
