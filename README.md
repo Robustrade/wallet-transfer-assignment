@@ -86,4 +86,4 @@ Single currency; integer minor units; pre-existing wallets; no wallet closure, a
 
 ## Submission
 
-Work targets `solution/rahul-nehete` on the personal fork and ultimately a PR into upstream `main`. No commits or pushes are made by the implementation workflow without Rahul's authorization. Before submission, review the actual verification record and complete the AI disclosure's personal-usage statement. Include all additional prompts if the session continues.
+Work targets `solution/rahul-nehete` on the personal fork and ultimately a PR into upstream `main`. No commits or pushes are made by the implementation workflow without Rahul's authorization. Before final evaluation, review the actual verification record and AI disclosure, including Rahul's supplied personal-usage statement. Include all additional prompts if the session continues.

@@ -4,9 +4,11 @@
 
 OpenAI Codex desktop was used to inspect the assignment, propose the architecture and API contract, draft the approach document, implement Go and SQL, write and execute tests, inspect coverage, and prepare operational documentation. Rahul directed the work, requested a plan before implementation, prohibited commits, created the GitHub fork, reviewed design questions, and then authorized implementation and a local commit. Generated work still requires Rahul's review and understanding before submission.
 
-Rahul's general use of AI in his everyday work has not been supplied. He must add an accurate personal statement before submission; this document does not invent one.
+Rahul's personal AI-usage statement (supplied by Rahul):
 
-A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through local commit authorization, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
+> I use AI for feature planning and design, writing TRDs and RFCs with business requirement and existing codebase wiki knowledge, daily coding tasks (JIRA), perform peer code reviews, and debugging production incidents with logs and codebase wiki knowledge.
+
+A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the concurrency/regression rerun request, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
 
 ## User prompts (chronological)
 
@@ -108,6 +110,27 @@ does the robustrade assignment in repo say how to run and does our project run i
 lets commit the changes
 ```
 
+### 16. Pull request authorization
+
+```text
+and raise PR to main branch
+```
+
+### 17. Git authentication confirmation
+
+```text
+done
+```
+
+### 18. Personal AI-usage statement and test rerun request
+
+```text
+My AI usage statement: **I use AI for feature planning and design, writing TRDs and RFCs with business requirement and existing codebase wiki knowledge, daily coding tasks (JIRA), perform peer code reviews, and debugging production incidents with logs and codebase wiki knowledge.**
+
+
+do we have concurrency tests and regression tests, perform them
+```
+
 ## Submission review
 
-The prompts above preserve wording of the requests; presentation-only email Markdown has been normalized. They are a prompt record, not a fabricated full transcript. Review generated code and results, supply the personal-usage statement, and append any later prompts before opening the submission PR. Be prepared to explain transaction boundaries, lock order, deferred ledger checks, idempotency replay, and test evidence.
+The prompts above preserve wording of the requests; presentation-only email Markdown has been normalized. They are a prompt record, not a fabricated full transcript. Review generated code and results, and append any later prompts before final evaluation. Be prepared to explain transaction boundaries, lock order, deferred ledger checks, idempotency replay, and test evidence.

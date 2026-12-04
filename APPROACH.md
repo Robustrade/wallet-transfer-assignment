@@ -99,4 +99,4 @@ The template CI uses a custom runner and repository variables, and its lint-inst
 5. Prepare the required PR sections: schema, idempotency, concurrency, run/test instructions, and tradeoffs.
 6. Disclose Codex usage and include the full session transcript or all user prompts as required by the assignment. Rahul should review this record and supply an accurate description of his usual AI usage; do not invent it.
 
-Implementation and a local commit were subsequently authorized. Pushing and PR creation still require separate authorization. This approach document was created locally before implementation; no approach-only PR was opened.
+Implementation, commit, push, and PR creation were subsequently authorized. PR #237 is open against upstream main. This approach document was created locally before implementation; no approach-only PR was opened.

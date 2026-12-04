@@ -31,10 +31,32 @@ The lost-response case discards a completed result and retries through a new ser
 
 ## Checks not executed
 
-- Docker container startup and PostgreSQL 17 execution: the local Docker daemon was unavailable. Integration tests used installed PostgreSQL 14.23 instead. CI is configured to exercise PostgreSQL 17 but has not run because the changes have not been pushed.
+- Docker container startup and PostgreSQL 17 execution: the local Docker daemon was unavailable. Integration tests used installed PostgreSQL 14.23 instead. CI is configured to exercise PostgreSQL 17. The initial local verification preceded pushing; its results do not establish hosted CI status.
 - SonarQube: upstream runner/project/secrets are organization-managed. No scan or quality-gate result is claimed.
 - Postman workspace/collection execution: local CLI 1.74.0 crashed during `postman init --json` with `SecItemCopyMatching failed -50` (macOS Keychain) and a segmentation fault. `postman status --json` is unsupported in that CLI version. No Postman workspace result is claimed. Repository contract, saved HTTP examples, and executable Go HTTP tests are provided instead.
 
+## Concurrency tests: requested rerun
+
+On 2026-12-04, all four existing database concurrency scenarios were run 20 times each with race detection: **80 successful runs, zero failures, zero skips**. These cover concurrent duplicate keys, competing debits/overspending, opposing transfers, and concurrent conflicting payloads. Tests assert balances, one outcome per key, and ledger reconciliation.
+
+```sh
+go test -tags=integration -race -count=20 -timeout=120s \
+  -run '^Test(ConcurrentDuplicates|ConcurrentOverspending|ConcurrentPayloadConflict|OpposingTransfers)$' \
+  -json ./internal/transfer > coverage/concurrency.json
+```
+
+## Regression tests: requested rerun
+
+The full unit and PostgreSQL integration suite was rerun without cached results: **27 top-level tests and 39 subtests passed, zero failures, zero skips**, with race detection. Combined statement coverage remains **85.5%**. Formatting and go vet also passed. This includes regression checks for NUL validation, transient connection classification, idempotency replay, failed/rolled-back transactions, seed balance preservation, and database invariants.
+
+```sh
+go test -tags=integration -race -count=1 -timeout=120s \
+  -coverpkg=./... -coverprofile=coverage/integration.out \
+  -json ./... > coverage/regression.json
+```
+
+Both invocations used the isolated PostgreSQL 14.23 test cluster and TEST_DATABASE_URL. Machine-readable reports are saved locally under ignored coverage/. The tests exercised application commit 7dd2fb3; subsequent changes only update disclosure and verification documentation. The test cluster was stopped after the rerun.
+
 ## Before submission
 
-Review the implementation and this record, complete Rahul's personal AI-usage statement in AI_USAGE.md, and append later user prompts. Rahul subsequently authorized a local commit. Pushing and PR creation still require separate authorization.
+Review the implementation and this record, including Rahul's supplied personal AI-usage statement in AI_USAGE.md, and append later user prompts before final evaluation. The implementation has been committed and pushed, and PR #237 is open against upstream main.
