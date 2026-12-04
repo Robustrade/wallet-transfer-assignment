@@ -2,13 +2,11 @@
 
 ## Tool and use for this assignment
 
-OpenAI Codex desktop was used to inspect the assignment, propose the architecture and API contract, draft the approach document, implement Go and SQL, write and execute tests, inspect coverage, and prepare operational documentation. Rahul directed the work, requested a plan before implementation, prohibited commits, created the GitHub fork, reviewed design questions, and then authorized implementation and a local commit. Generated work still requires Rahul's review and understanding before submission.
+I used OpenAI Codex desktop to inspect the assignment, propose the architecture and API contract, draft the approach document, implement Go and SQL, write and execute tests, inspect coverage, and prepare operational documentation. I directed the work, requested a plan before implementation, prohibited commits, created the GitHub fork, reviewed design questions, and then authorized implementation and a local commit. Generated work still requires my review and understanding before submission.
 
-Rahul's personal AI-usage statement (supplied by Rahul):
+I directed the scope and approved implementation and repository actions in stages
 
-> I use AI for feature planning and design, writing TRDs and RFCs with business requirement and existing codebase wiki knowledge, daily coding tasks (JIRA), perform peer code reviews, and debugging production incidents with logs and codebase wiki knowledge.
-
-A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the Unicode-fix commit authorization, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
+A full exported session transcript is not available in the repository. The assignment permits supplying all prompts instead. The following records all user-authored prompts available in this chat through the hardening commit authorization, including setup and troubleshooting. System/developer tool instructions and automatically injected browser state are not user prompts. If the session continues, append subsequent prompts before submission.
 
 ## User prompts (chronological)
 
@@ -161,6 +159,63 @@ recommend me the AI usage as in how we used AI/Codex in this project -
 
 ```text
 just commit the changes
+```
+
+### 23. Unicode review status
+
+```text
+so is the unicode comment fixed now ?
+```
+
+### 24. SonarQube results request
+
+```text
+lets check and add sonar qube results
+```
+
+### 25. Vulnerability and software audit
+
+```text
+vet the project for any vulnerabilities and general and hidden software issues
+```
+
+### 26. External review authorization
+
+```text
+Authorize CodeRabbit upload
+```
+
+This answered the explicit approval question about uploading the full solution diff, documentation, and AI prompt record to CodeRabbit for the audit.
+
+### 27. Audit fixes request
+
+```text
+fix
+
+1. **Ambiguous JSON amounts are accepted — medium priority.**
+   In handler.go (line 60), duplicate fields aren’t rejected. I reproduced:
+   - "amount":1,"amount":99 → service receives **99**.
+   - "amount":1,"AMOUNT":99 → service receives **99**.
+   - "amount":1,"amount":null → service receives **1**.
+
+   Different parsers can interpret these requests differently. Reject duplicate fields, including case variants, before invoking the service.
+2. **Three regression tests can pass despite broken safeguards — medium priority.**
+   I confirmed these in an isolated copy:
+   - Removing the amount and self-transfer constraints still passes the constraint test (line 527), because another trigger rejects PENDING at commit.
+   - Disabling the database lock timeout still passes the timeout test (line 479), because client cancellation satisfies its assertion.
+   - Removing immutability guards still causes the tested updates to fail through other constraints. The immutability test (line 449) therefore doesn’t prove those guards work.
+
+   Assert statement-time constraint failures, SQLSTATE 55P03 for lock timeout, and mutations that only the intended immutability guard rejects.
+3. **TRUNCATE bypasses ledger protection — conditional major concern.**
+   I reproduced a processed transfer remaining after its ledger rows were truncated. The ledger trigger (line 63) covers updates/deletes, not truncation. This requires database privileges and is already acknowledged in the README; it isn’t an HTTP exploit. Harden with a runtime role lacking truncation privileges and a statement-level guard.
+```
+
+The final prompt's Markdown links referred to internal/httpapi/handler.go, internal/transfer/service_integration_test.go, and migrations/001_init.sql in this repository; link presentation and code emphasis have been normalized in the prompt record.
+
+### 28. Hardening commit authorization
+
+```text
+commit changes
 ```
 
 ## Submission review

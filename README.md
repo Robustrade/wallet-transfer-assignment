@@ -15,14 +15,19 @@ See [VERIFICATION.md](VERIFICATION.md) for actual check results, [APPROACH.md](A
 ```sh
 docker compose up -d --wait
 docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 < migrations/001_init.sql
+docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 < migrations/002_protect_truncation.sql
 docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 < migrations/seed.sql
-export DATABASE_URL='postgres://wallet:wallet_dev_only@127.0.0.1:5432/wallet?sslmode=disable'
+docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 < scripts/development_roles.sql
+docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 -v schema=public -v runtime_role=wallet_runtime < scripts/runtime_grants.sql
+export DATABASE_URL='postgres://wallet_app:wallet_app_dev_only@127.0.0.1:5432/wallet?sslmode=disable'
 make run
 ```
 
-Alternatively use an existing disposable local PostgreSQL database, set `DATABASE_URL`, then run `make migrate`, `make seed`, and `make run`. Migration `001_init.sql` is an atomic, one-time initial migration; do not run it again against an initialized schema. No automatic migration or balance reset occurs at startup.
+For a fresh disposable local database, set DATABASE_URL to the schema owner's URL and run `make migrate` and `make seed`. Set ADMIN_DATABASE_URL to that administrative URL, then run `make runtime-setup` once. Change DATABASE_URL to the wallet_app login before `make run`.
 
-`HTTP_ADDR` defaults to `127.0.0.1:8080`. Database credentials are read only from `DATABASE_URL`; use TLS for any nonlocal database. The Compose password is for development only, and its published port is bound to loopback. No authentication is provided; do not expose this exercise to an untrusted network.
+For an existing database with migration 001 already applied, run only migration 002 (`make harden` using the schema owner's URL), then set up the runtime role once. Never rerun migration 001 against an initialized database. Role creation scripts are also one-time; if roles already exist, review their memberships and reapply only runtime_grants.sql as needed. The migrations are atomic per file. No automatic migration or balance reset occurs at startup.
+
+`HTTP_ADDR` defaults to `127.0.0.1:8080`. Database credentials are read only from `DATABASE_URL`; use TLS for any nonlocal database. The Compose administrator password and wallet_app password are for development only, and its published port is bound to loopback. No authentication is provided; do not expose this exercise to an untrusted network.
 
 ```sh
 curl -i http://127.0.0.1:8080/transfers \
@@ -70,7 +75,7 @@ A conflicting idempotency insert waits for the owner. A subsequent SQL statement
 - Terminal transfers, ledger entries, and finalized idempotency records cannot be updated or deleted through ordinary SQL. A reversal would be a new explicit transfer, not history mutation.
 - Requested wallet identifiers are retained on transfers even when a wallet is missing; ledger wallet references remain real foreign keys. This permits durable missing-wallet failures without orphan ledger entries.
 
-Wallets store balances for efficient reads under row locks. Development funding is recorded as `opening_balance`; reconciliation is `opening_balance + credits - debits = balance`. Integration tests check this after concurrent workloads. Ledger triggers do not enforce this wallet reconciliation equation against arbitrary manual balance edits: write access to wallets must be restricted operationally. This exercise does not implement separate migration/runtime database roles or protection against a schema owner disabling triggers or truncating tables.
+Wallets store balances for efficient reads under row locks. Development funding is recorded as `opening_balance`; reconciliation is `opening_balance + credits - debits = balance`. Integration tests check this after concurrent workloads. Ledger triggers do not enforce this wallet reconciliation equation against arbitrary manual balance edits: write access to wallets must be restricted operationally. Use separate migration-owner and runtime credentials. The runtime grants permit required reads/inserts and specific column updates, with no DELETE, TRUNCATE, ownership, or schema CREATE privileges. Migration 002 also rejects ordinary TRUNCATE operations (including CASCADE and multi-table operations) on all four financial tables, even when invoked by the table owner. A privileged owner can still deliberately disable/drop safeguards; this is not protection against a malicious database administrator.
 
 ## Failures and operations
 
@@ -87,3 +92,11 @@ Single currency; integer minor units; pre-existing wallets; no wallet closure, a
 ## Submission
 
 Work targets `solution/rahul-nehete` on the personal fork and ultimately a PR into upstream `main`. No commits or pushes are made by the implementation workflow without Rahul's authorization. Before final evaluation, review the actual verification record and AI disclosure, including Rahul's supplied personal-usage statement. Include all additional prompts if the session continues.
+
+## Database roles
+
+`scripts/development_roles.sql` creates a non-login wallet_runtime privilege group and the local-only wallet_app login. It revokes public-schema CREATE from PUBLIC, which matters on PostgreSQL 14. Run it only in the dedicated development database; roles are cluster-wide. Do not use wallet (the Compose administrator) as the service login.
+
+For another environment, provision a fresh non-superuser application role with a securely managed password. Apply scripts/runtime_grants.sql as the schema owner with psql variables `schema` and `runtime_role`. The role must not own the schema/tables, inherit administrator roles, or have broader pre-existing grants. Ensure PUBLIC does not grant CREATE on the application's schema. Credential provisioning is deliberately separate from table migrations.
+
+Development seeds and migrations require owner credentials; integration tests require a disposable test database and administrative rights to create/drop isolated test schemas and temporary test roles. Runtime privilege tests exercise transfers/replay/failures and verify that forbidden operations return permission-denied errors.

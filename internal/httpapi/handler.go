@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -56,7 +57,7 @@ func New(service Creator, logger *slog.Logger) http.Handler {
 		if err == nil {
 			if !validJSONUnicode(raw) {
 				err = errors.New("invalid JSON or Unicode")
-			} else {
+			} else if err = rejectDuplicateFields(raw); err == nil {
 				decoder := json.NewDecoder(bytes.NewReader(raw))
 				decoder.DisallowUnknownFields()
 				err = decoder.Decode(&req)
@@ -127,4 +128,36 @@ func validJSONUnicode(data []byte) bool {
 		i += 6
 	}
 	return true
+}
+
+// The document is already syntax/Unicode validated. Inspect member names before
+// decoding into a struct, where duplicate fields would otherwise overwrite values.
+func rejectDuplicateFields(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return errors.New("request must be an object")
+	}
+	var seen []string
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		name, ok := token.(string)
+		if !ok {
+			return errors.New("invalid object member")
+		}
+		for _, previous := range seen {
+			if strings.EqualFold(previous, name) {
+				return errors.New("duplicate object member")
+			}
+		}
+		seen = append(seen, name)
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+	}
+	return nil
 }

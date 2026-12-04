@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -80,15 +81,23 @@ func TestServerStartupRequestAndGracefulShutdown(t *testing.T) {
 		conn.Release()
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile("../../migrations/001_init.sql")
-	if err != nil {
+	files, err := filepath.Glob("../../migrations/[0-9]*.sql")
+	if err != nil || len(files) == 0 {
 		conn.Release()
-		t.Fatal(err)
+		t.Fatalf("migration files: %v", err)
 	}
-	if _, err = conn.Exec(ctx, string(migration)); err != nil {
-		conn.Release()
-		t.Fatal(err)
+	for _, file := range files {
+		migration, err := os.ReadFile(file)
+		if err != nil {
+			conn.Release()
+			t.Fatal(err)
+		}
+		if _, err = conn.Exec(ctx, string(migration)); err != nil {
+			conn.Release()
+			t.Fatal(err)
+		}
 	}
+
 	if _, err = conn.Exec(ctx, "INSERT INTO wallets VALUES('a',100,100),('b',0,0)"); err != nil {
 		conn.Release()
 		t.Fatal(err)

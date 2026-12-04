@@ -65,6 +65,16 @@ Handler regression tests cover malformed values in all three identifier fields. 
 
 The complete unit/integration suite passed with race detection and uncached results; machine-readable output is in ignored coverage/unicode-fix.json. Combined coverage is **86.9%**, with **100%** coverage of the Unicode validator. A 3-second, two-worker fuzz run completed **45,759 executions** without failure. Formatting, go vet, and golangci-lint with integration build tags passed with zero issues. The earlier response-body close warning in the integration helper is also fixed locally. This verification preceded the local commit. These changes have not been pushed.
 
+## Audit hardening fixes
+
+The API now rejects duplicate top-level members before typed decoding, including case variants and equivalent escaped names. Unit tests cover all request fields; a real database test confirms rejected inputs do not reserve keys or change balances.
+
+The three weak database tests now assert the intended failures: immediate statement-time CHECK/foreign-key/uniqueness errors inside rollback-only transactions, SQLSTATE 55P03 for the database lock timeout, and immediate immutability rejection for otherwise valid metadata mutations. In isolated copies, removing the amount/self-transfer checks, disabling the lock timeout, and removing the immutability guards each caused the corresponding strengthened tests to fail. No mutation was applied to the project or development database.
+
+Migration 002 installs statement-level BEFORE TRUNCATE guards on all four financial tables. Owner-issued truncation, CASCADE, and multi-table truncation fail before any rows disappear. Runtime setup/grant scripts provide a fresh non-owner login through a restricted privilege group. Integration tests execute the actual scripts with isolated role names, connect as the restricted login, exercise successful transfers/replay/business failures, and verify permission-denied errors for destructive or schema-changing operations. Privileged administrators can still deliberately drop/disable safeguards.
+
+Final verification: **35 top-level tests and 162 subtests passed**, no failures/skips, with race detection and uncached execution. Statement coverage is **86.8%**. golangci-lint with integration build tags reports zero issues; formatting, go vet, and whitespace checks pass. Reports are under ignored coverage/hardening.json and coverage/hardening.out. Existing databases must apply migration 002 and provision runtime credentials separately; this verification preceded the local commit. These changes have not been pushed or applied to the user's development database.
+
 ## Before submission
 
 Review the implementation and this record, including Rahul's supplied personal AI-usage statement in AI_USAGE.md, and append later user prompts before final evaluation. The implementation has been committed and pushed, and PR #237 is open against upstream main.

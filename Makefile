@@ -1,4 +1,4 @@
-.PHONY: run fmt-check vet test integration check migrate seed
+.PHONY: run fmt-check vet test integration check migrate harden runtime-setup seed
 
 run:
 	go run ./cmd/server
@@ -21,8 +21,19 @@ check: fmt-check vet test integration
 
 migrate:
 	@test -n "$$DATABASE_URL" || { echo 'Set DATABASE_URL'; exit 1; }
-	psql "$$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/001_init.sql
+	@for file in migrations/[0-9]*.sql; do psql "$$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f "$$file" || exit 1; done
 
 seed:
 	@test -n "$$DATABASE_URL" || { echo 'Set DATABASE_URL'; exit 1; }
 	psql "$$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/seed.sql
+
+# For an existing database that already has migration 001 (one-time upgrade).
+harden:
+	@test -n "$$DATABASE_URL" || { echo 'Set DATABASE_URL to the migration owner URL'; exit 1; }
+	psql "$$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f migrations/002_protect_truncation.sql
+
+# One-time setup in a dedicated development database. Requires administrative privileges.
+runtime-setup:
+	@test -n "$$ADMIN_DATABASE_URL" || { echo 'Set ADMIN_DATABASE_URL'; exit 1; }
+	psql "$$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f scripts/development_roles.sql
+	psql "$$ADMIN_DATABASE_URL" -X -v ON_ERROR_STOP=1 -v schema=public -v runtime_role=wallet_runtime -f scripts/runtime_grants.sql

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	"github.com/RahulN12/wallet-transfer-assignment/internal/postgres"
 	"github.com/RahulN12/wallet-transfer-assignment/internal/transfer"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -64,13 +66,20 @@ func setup(t *testing.T) (*transfer.Service, *pgxpool.Pool) {
 		}
 		admin.Close()
 	})
-	sql, err := os.ReadFile(filepath.Join("..", "..", "migrations", "001_init.sql"))
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob(filepath.Join("..", "..", "migrations", "[0-9]*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("migration files: %v", err)
 	}
-	if _, err = pool.Exec(ctx, string(sql)); err != nil {
-		t.Fatal(err)
+	for _, file := range files {
+		sql, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("apply %s: %v", file, err)
+		}
 	}
+
 	exec(t, pool, `INSERT INTO wallets(id,opening_balance,balance) VALUES ('a',100,100),('b',0,0),('c',100,100),('max',$1,$1)`, int64(math.MaxInt64))
 	return &transfer.Service{Store: &postgres.Store{Pool: pool}}, pool
 }
@@ -450,11 +459,21 @@ func TestTerminalHistoryIsImmutable(t *testing.T) {
 	s, pool := setup(t)
 	create(t, s, request("immutable"))
 	for _, sql := range []string{
-		"UPDATE transfers SET status='FAILED',failure_code='oops'", "DELETE FROM transfers", "UPDATE ledger_entries SET amount=1", "DELETE FROM ledger_entries", "DELETE FROM idempotency_records", "UPDATE idempotency_records SET response_status=422",
+		"UPDATE transfers SET status='FAILED',failure_code='oops'", "DELETE FROM transfers",
+		"UPDATE transfers SET created_at=created_at+interval '1 second'",
+		"UPDATE ledger_entries SET id=DEFAULT", "UPDATE ledger_entries SET amount=1", "DELETE FROM ledger_entries",
+		"DELETE FROM idempotency_records", "UPDATE idempotency_records SET response_status=422",
+		"UPDATE idempotency_records SET response_body='changed'::bytea",
 	} {
-		if _, err := pool.Exec(context.Background(), sql); err == nil {
-			t.Fatalf("accepted %s", sql)
-		}
+		t.Run(sql, func(t *testing.T) {
+			tx, err := pool.Begin(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			_, err = tx.Exec(context.Background(), sql)
+			requireSQLState(t, err, "23514")
+		})
 	}
 	invariants(t, pool)
 }
@@ -488,8 +507,10 @@ func TestLockTimeoutIsRetryable(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err = s.Create(ctx, request("timeout")); err == nil || !postgres.Temporary(err) {
-		t.Fatalf("expected retryable lock timeout, got %v", err)
+	_, err = s.Create(ctx, request("timeout"))
+	requireSQLState(t, err, "55P03")
+	if !postgres.Temporary(err) {
+		t.Fatalf("lock timeout was not retryable: %v", err)
 	}
 	if count(t, pool, "SELECT count(*) FROM idempotency_records") != 0 {
 		t.Fatal("key remained claimed")
@@ -524,21 +545,36 @@ func TestMaximumInt64Transfer(t *testing.T) {
 	invariants(t, pool)
 }
 
+func requireSQLState(t *testing.T, err error, code string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != code {
+		t.Fatalf("expected SQLSTATE %s, got %v", code, err)
+	}
+}
+
 func TestDatabaseRejectsLocalInvariantViolations(t *testing.T) {
 	s, pool := setup(t)
 	create(t, s, request("constraints"))
-	for _, sql := range []string{
-		"UPDATE wallets SET balance=-1 WHERE id='a'",
-		"UPDATE wallets SET opening_balance=-1 WHERE id='a'",
-		"INSERT INTO ledger_entries(transfer_id,wallet_id,type,amount) SELECT id,'a','DEBIT',10 FROM transfers",
-		"INSERT INTO ledger_entries(transfer_id,wallet_id,type,amount) VALUES('00000000-0000-4000-8000-000000000099','a','DEBIT',10)",
-		"INSERT INTO transfers(id,from_wallet_id,to_wallet_id,amount,status) VALUES('00000000-0000-4000-8000-000000000099','a','b',0,'PENDING')",
-		"INSERT INTO transfers(id,from_wallet_id,to_wallet_id,amount,status) VALUES('00000000-0000-4000-8000-000000000099','a','a',10,'PENDING')",
-		"INSERT INTO transfers(id,from_wallet_id,to_wallet_id,amount,status) VALUES('00000000-0000-4000-8000-000000000099','a','b',10,'UNKNOWN')",
+	for _, tc := range []struct{ name, sql, code string }{
+		{"negative balance", "UPDATE wallets SET balance=-1 WHERE id='a'", "23514"},
+		{"negative opening", "UPDATE wallets SET opening_balance=-1 WHERE id='a'", "23514"},
+		{"duplicate entry", "INSERT INTO ledger_entries(transfer_id,wallet_id,type,amount) SELECT id,'a','DEBIT',10 FROM transfers", "23505"},
+		{"orphan entry", "INSERT INTO ledger_entries(transfer_id,wallet_id,type,amount) VALUES('00000000-0000-4000-8000-000000000099','a','DEBIT',10)", "23503"},
+		{"zero amount", "INSERT INTO transfers(id,from_wallet_id,to_wallet_id,amount,status) VALUES('00000000-0000-4000-8000-000000000099','a','b',0,'PENDING')", "23514"},
+		{"self transfer", "INSERT INTO transfers(id,from_wallet_id,to_wallet_id,amount,status) VALUES('00000000-0000-4000-8000-000000000099','a','a',10,'PENDING')", "23514"},
+		{"unknown state", "INSERT INTO transfers(id,from_wallet_id,to_wallet_id,amount,status) VALUES('00000000-0000-4000-8000-000000000099','a','b',10,'UNKNOWN')", "23514"},
 	} {
-		if _, err := pool.Exec(context.Background(), sql); err == nil {
-			t.Fatalf("accepted invariant violation: %s", sql)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			tx, err := pool.Begin(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			// Never COMMIT: the intended immediate constraint must reject Exec itself.
+			_, err = tx.Exec(context.Background(), tc.sql)
+			requireSQLState(t, err, tc.code)
+		})
 	}
 	invariants(t, pool)
 }
@@ -612,6 +648,112 @@ func TestMalformedUnicodeCannotReserveKey(t *testing.T) {
 	}
 	if count(t, pool, "SELECT count(*) FROM idempotency_records") != 2 {
 		t.Fatal("unexpected key reservations")
+	}
+	invariants(t, pool)
+}
+
+func TestFinancialTablesRejectOwnerTruncate(t *testing.T) {
+	s, pool := setup(t)
+	create(t, s, request("truncate"))
+	for _, target := range []string{"wallets CASCADE", "transfers CASCADE", "ledger_entries", "idempotency_records", "wallets,transfers,ledger_entries,idempotency_records"} {
+		t.Run(target, func(t *testing.T) {
+			tx, err := pool.Begin(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			_, err = tx.Exec(context.Background(), "TRUNCATE "+target)
+			requireSQLState(t, err, "23514")
+		})
+	}
+	if count(t, pool, "SELECT count(*) FROM ledger_entries") != 2 || count(t, pool, "SELECT count(*) FROM idempotency_records") != 1 {
+		t.Fatal("truncate damaged history")
+	}
+	invariants(t, pool)
+}
+
+func TestRuntimeRoleCanTransferButCannotDestroyHistory(t *testing.T) {
+	_, pool := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	role := fmt.Sprintf("wallet_runtime_test_%d", time.Now().UnixNano())
+	login := role + "_app"
+	quotedRole := pgx.Identifier{role}.Sanitize()
+	quotedLogin := pgx.Identifier{login}.Sanitize()
+	var schema string
+	if err := pool.QueryRow(ctx, "SELECT current_schema()").Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	roles, err := os.ReadFile("../../scripts/development_roles.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the actual setup script with isolated cluster-wide role names.
+	roleSQL := strings.NewReplacer("wallet_runtime", role, "wallet_app", login, "SCHEMA public", "SCHEMA "+pgx.Identifier{schema}.Sanitize()).Replace(string(roles))
+	exec(t, pool, roleSQL)
+	t.Cleanup(func() {
+		exec(t, pool, "DROP OWNED BY "+quotedLogin)
+		exec(t, pool, "DROP ROLE "+quotedLogin)
+		exec(t, pool, "DROP OWNED BY "+quotedRole)
+		exec(t, pool, "DROP ROLE "+quotedRole)
+	})
+	grants, err := os.ReadFile("../../scripts/runtime_grants.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := strings.NewReplacer(`:"schema"`, pgx.Identifier{schema}.Sanitize(), `:"runtime_role"`, quotedRole).Replace(string(grants))
+	exec(t, pool, sql)
+	config := pool.Config()
+	config.ConnConfig.User = login
+	config.ConnConfig.Password = login + "_dev_only"
+
+	runtimePool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtimePool.Close()
+	runtimeService := &transfer.Service{Store: &postgres.Store{Pool: runtimePool}}
+	success := create(t, runtimeService, request("runtime"))
+	if success.Status != 201 {
+		t.Fatalf("runtime transfer failed: %s", success.Body)
+	}
+	replay := create(t, runtimeService, request("runtime"))
+	if !bytes.Equal(success.Body, replay.Body) {
+		t.Fatal("runtime replay failed")
+	}
+	failed := request("runtime-failure")
+	failed.Amount = 101
+	if create(t, runtimeService, failed).Status != 422 {
+		t.Fatal("runtime failure could not be recorded")
+	}
+	for _, sql := range []string{
+		"TRUNCATE ledger_entries", "TRUNCATE wallets CASCADE", "TRUNCATE transfers CASCADE", "TRUNCATE idempotency_records",
+		"DELETE FROM ledger_entries", "DELETE FROM wallets", "UPDATE wallets SET opening_balance=1 WHERE id='a'",
+		"UPDATE ledger_entries SET amount=1", "UPDATE transfers SET created_at=now()", "CREATE TABLE bypass(id int)",
+	} {
+		t.Run(sql, func(t *testing.T) { _, err := runtimePool.Exec(ctx, sql); requireSQLState(t, err, "42501") })
+	}
+	invariants(t, pool)
+}
+
+func TestAmbiguousJSONCannotReserveKey(t *testing.T) {
+	s, pool := setup(t)
+	h := httpapi.New(s, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	for _, suffix := range []string{`,"amount":99`, `,"AMOUNT":99`, `,"amount":null`, `,"\u0061mount":99`, `,"IDEMPOTENCYKEY":"other"`} {
+		body := `{"idempotencyKey":"ambiguous","fromWalletId":"a","toWalletId":"b","amount":1` + suffix + `}`
+		r := httptest.NewRequest("POST", "/transfers", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 400 {
+			t.Fatalf("accepted ambiguous input: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if count(t, pool, "SELECT count(*) FROM idempotency_records") != 0 || count(t, pool, "SELECT balance FROM wallets WHERE id='a'") != 100 {
+		t.Fatal("ambiguous input had side effects")
+	}
+	if create(t, s, request("ambiguous")).Status != 201 {
+		t.Fatal("rejected input consumed its key")
 	}
 	invariants(t, pool)
 }

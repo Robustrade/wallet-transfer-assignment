@@ -187,3 +187,43 @@ func FuzzValidJSONUnicode(f *testing.F) {
 		}
 	})
 }
+
+func TestDuplicateFieldsRejectedBeforeService(t *testing.T) {
+	for _, field := range []string{"idempotencyKey", "fromWalletId", "toWalletId", "amount"} {
+		for _, duplicate := range []string{field, strings.ToUpper(field), strings.ToUpper(field[:1]) + field[1:]} {
+			for _, value := range []string{`null`, `99`, `"changed"`} {
+				t.Run(field+"/"+duplicate+"/"+value, func(t *testing.T) {
+					called := false
+					h := New(creatorFunc(func(context.Context, domain.Request) (domain.Result, error) {
+						called = true
+						return domain.Result{Status: 201, Body: []byte(`{}`)}, nil
+					}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+					body := `{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"` + duplicate + `":` + value + `}`
+					req := httptest.NewRequest("POST", "/transfers", strings.NewReader(body))
+					req.Header.Set("Content-Type", "application/json")
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, req)
+					if w.Code != 400 || called {
+						t.Fatalf("status=%d serviceCalled=%v", w.Code, called)
+					}
+				})
+			}
+		}
+	}
+	for _, duplicate := range []string{`\u0061mount`, `\u0041MOUNT`, `idempotency\u212aey`} {
+		t.Run("escaped/"+duplicate, func(t *testing.T) {
+			called := false
+			h := New(creatorFunc(func(context.Context, domain.Request) (domain.Result, error) {
+				called = true
+				return domain.Result{Status: 201, Body: []byte(`{}`)}, nil
+			}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			req := httptest.NewRequest("POST", "/transfers", strings.NewReader(`{"idempotencyKey":"k","fromWalletId":"a","toWalletId":"b","amount":1,"`+duplicate+`":null}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != 400 || called {
+				t.Fatalf("status=%d serviceCalled=%v", w.Code, called)
+			}
+		})
+	}
+}
