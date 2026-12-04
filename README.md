@@ -1,35 +1,89 @@
-# Wallet Transfer Assignment Repository
+# Wallet Transfer Service
 
-This repository is a reusable coding assignment template for evaluating backend engineers on wallet transfers, idempotency, concurrency control, and double-entry ledger design.
+A Go/PostgreSQL implementation of the [wallet transfer assignment](ASSIGNMENT.md). The API provides one durable transfer outcome per idempotency key, safe concurrent debits, and balanced double-entry ledger records. No soft deletion is used.
 
-## Included
+See [VERIFICATION.md](VERIFICATION.md) for actual check results, [APPROACH.md](APPROACH.md) for the initial design, [api/CONTRACT.md](api/CONTRACT.md) for the HTTP contract ([saved example requests](api/transfers.http)), and [AI_USAGE.md](AI_USAGE.md) for AI disclosure and prompts.
 
-- `ASSIGNMENT.md` - candidate-facing prompt
-- `.github/pull_request_template.md` - required PR structure
-- `.github/workflows/ci.yml` - lint, format, test placeholder workflow
-- `.github/workflows/sonarqube.yml` - SonarQube pull request analysis
-- `.github/copilot-instructions.md` - repository-level Copilot review guidance
-- `evaluation_guide.md` - reviewer rubric
-- `branch-protection-checklist.md` - GitHub setup checklist
+## Requirements
 
-## Intended use
+- Go 1.26.11 or newer. The module pins the patched minimum; Go can download the matching toolchain automatically.
+- PostgreSQL 14 or newer. Docker Compose uses PostgreSQL 17; local testing also exercises PostgreSQL 14.
+- `psql` for migrations/seeding, or use the container's `psql` as below.
 
-1. Mark this repository as a GitHub template repository.
-2. Create one private repository per candidate from the template.
-3. Add the candidate as a collaborator.
-4. Ask them to submit via a pull request into `main`.
-5. Enable required checks, SonarQube, and Copilot review in GitHub.
+## Run locally
 
-## Notes
+```sh
+docker compose up -d --wait
+docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 < migrations/001_init.sql
+docker compose exec -T db psql -U wallet -d wallet -v ON_ERROR_STOP=1 < migrations/seed.sql
+export DATABASE_URL='postgres://wallet:wallet_dev_only@127.0.0.1:5432/wallet?sslmode=disable'
+make run
+```
 
-- Copilot automatic pull request review is configured in GitHub repository or organization settings, not purely through files in the repo.
-- The `copilot-instructions.md` file included here provides repository-specific review guidance once Copilot review is enabled.
-- The CI workflow is language-agnostic by default and expects you to set the `LINT_CMD`, `FORMAT_CHECK_CMD`, and `TEST_CMD` repository variables or replace the commands directly.
+Alternatively use an existing disposable local PostgreSQL database, set `DATABASE_URL`, then run `make migrate`, `make seed`, and `make run`. Migration `001_init.sql` is an atomic, one-time initial migration; do not run it again against an initialized schema. No automatic migration or balance reset occurs at startup.
 
-## How to Submit Assignment
+`HTTP_ADDR` defaults to `127.0.0.1:8080`. Database credentials are read only from `DATABASE_URL`; use TLS for any nonlocal database. The Compose password is for development only, and its published port is bound to loopback. No authentication is provided; do not expose this exercise to an untrusted network.
 
-1. **Fork this repository** to your own GitHub account.
-2. Complete the assignment described in [`ASSIGNMENT.md`](./ASSIGNMENT.md).
-3. **Raise a Pull Request** back to this repository (`main` branch) with your full solution.
+```sh
+curl -i http://127.0.0.1:8080/transfers \
+  -H 'Content-Type: application/json' \
+  -d '{"idempotencyKey":"example-1","fromWalletId":"wallet_1","toWalletId":"wallet_2","amount":100}'
+```
 
-Your PR branch should be named: `solution/<your-name>` (e.g., `solution/jane-doe`).
+Repeat the same command: status and body are identical, and no additional debit occurs. Change only the amount while retaining the key: the API returns `409`. To attempt a new transfer, use a new key.
+
+The sample wallets start at 10000 and 5000 minor units. Seeding never overwrites existing balances. Balances can be inspected using SQL; a balance endpoint is intentionally outside the required scope.
+
+## Verification
+
+```sh
+make fmt-check vet test
+export TEST_DATABASE_URL='postgres://wallet:wallet_dev_only@127.0.0.1:5432/wallet?sslmode=disable'
+make integration
+# Or run all of the above:
+make check
+go tool cover -func=coverage/integration.out
+```
+
+The integration suite requires a disposable PostgreSQL database with permission to create schemas. Each test creates an isolated schema, applies the migration, and drops the schema afterward. It fails explicitly if `TEST_DATABASE_URL` is missing: it never silently skips database verification. Do not use a production database.
+
+Coverage includes domain and HTTP unit tests plus real PostgreSQL tests for durable replay, concurrent duplicate keys, concurrent payload conflicts, overspending, opposing transfers, replayed business failures, integer overflow, intermediate-write rollback, cancellation, and database ledger/state constraints. An HTTP test exercises the actual handler and service over a local listener. Race detection is included. Coverage reports are generated locally under ignored `coverage/`.
+
+The GitHub CI workflow runs formatting, `go vet`, unit tests, and PostgreSQL integration tests on a hosted runner and uploads coverage. SonarQube remains restricted to the upstream organization because it requires that organization's runner and secrets; it is not claimed as locally verified.
+
+## Transaction design
+
+The service orchestrates the workflow; the PostgreSQL repository owns SQL and transaction mechanics; domain code validates input and makes balance decisions; the handler handles transport only.
+
+A single `READ COMMITTED` transaction owns the unique idempotency claim, pending transfer, wallet locks, balance updates, ledger writes, terminal state, and serialized response. Both wallet rows are locked individually in sorted identifier order, so opposing transfers acquire locks consistently across service processes. No network calls or external side effects occur inside the transaction.
+
+A conflicting idempotency insert waits for the owner. A subsequent SQL statement reads the winner's result using a fresh snapshot. Canonical validated fields are compared, so JSON formatting does not affect identity. A matching duplicate receives the exact stored status/body; a changed payload receives `409`. Keys have no expiry, so retries remain safe after service restarts. They are globally scoped for this single-tenant exercise.
+
+`PENDING` is never committed. A successful attempt finalizes as `PROCESSED` with two ledger entries. A business rejection finalizes as `FAILED` with no balance changes or entries. Recorded failures are permanent for that key, even if the wallet is funded later. Malformed/invalid input does not reserve a key.
+
+## Schema safeguards
+
+- Primary/foreign keys and amount, balance, and state checks enforce local invariants.
+- Unique `(transfer_id, type)` prevents duplicate debit or credit records.
+- Deferred constraint triggers validate the entire ledger at commit: exactly one matching source debit and destination credit per processed transfer, and none for failed transfers. This enforces completeness as well as uniqueness.
+- Deferred idempotency checks reject incomplete outcomes and ensure the result references the corresponding terminal transfer.
+- Terminal transfers, ledger entries, and finalized idempotency records cannot be updated or deleted through ordinary SQL. A reversal would be a new explicit transfer, not history mutation.
+- Requested wallet identifiers are retained on transfers even when a wallet is missing; ledger wallet references remain real foreign keys. This permits durable missing-wallet failures without orphan ledger entries.
+
+Wallets store balances for efficient reads under row locks. Development funding is recorded as `opening_balance`; reconciliation is `opening_balance + credits - debits = balance`. Integration tests check this after concurrent workloads. Ledger triggers do not enforce this wallet reconciliation equation against arbitrary manual balance edits: write access to wallets must be restricted operationally. This exercise does not implement separate migration/runtime database roles or protection against a schema owner disabling triggers or truncating tables.
+
+## Failures and operations
+
+A crash or statement error before commit rolls back every side effect, including the key claim. A response lost after commit is resolved by retrying the same request and key. A commit error can have an unknown outcome: the service returns an error without asserting that no debit occurred. It never issues an automatic compensating transfer or creates a new key.
+
+No internal automatic retries are used. Recognized transient failures return `503`; unexpected failures return `500`. Both instruct the caller to retry with the same key. PostgreSQL lock timeout is 2 seconds, request processing is bounded to 10 seconds, and the connection pool is capped at 10. An already-running duplicate may return `503` rather than waiting indefinitely. Startup validates configuration, database connectivity, and the expected idempotency table. Server header/body timeouts and a 4096-byte request limit bound resource usage. SIGINT/SIGTERM drain active HTTP requests before closing the database pool.
+
+Structured JSON logs include request correlation, HTTP status, and duration. `X-Request-ID` identifies a request. Full bodies, keys, and raw database errors are excluded to avoid leaking SQL values or credentials. This intentionally limits diagnostics; production would add carefully sanitized database error classification and metrics.
+
+## Deliberate limits
+
+Single currency; integer minor units; pre-existing wallets; no wallet closure, authentication, multi-tenancy, external payment processing, queue, history API, or metrics stack. There is no claim of exactly-once network delivery: the guarantee is one committed database outcome per valid key with durable replay. The assignment's two-entry rule is interpreted as applying to successful transfers; rejected attempts must not pretend to move money.
+
+## Submission
+
+Work targets `solution/rahul-nehete` on the personal fork and ultimately a PR into upstream `main`. No commits or pushes are made by the implementation workflow without Rahul's authorization. Before submission, review the actual verification record and complete the AI disclosure's personal-usage statement. Include all additional prompts if the session continues.

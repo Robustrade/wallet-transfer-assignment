@@ -1,0 +1,40 @@
+# Verification record
+
+Verified locally on 2026-12-04 using Go 1.26.11 on macOS arm64 and an isolated PostgreSQL 14.23 cluster. This records observed results, not a claim that hosted CI or production deployment has run.
+
+## Passing checks
+
+- `make check`: format check, `go vet`, race-enabled unit tests, and race-enabled PostgreSQL integration tests all passed.
+- Integration invocation: `go test -tags=integration -race -count=1 -coverpkg=./... -coverprofile=coverage/integration.out ./...`.
+- Combined statement coverage: **85.5%**. Domain validation and balance decisions: **100%**; HTTP handler: **96.2%**; transfer service Create: **86.0%**; server run: **81.4%**. The executable's main wrapper and some defensive database/entropy/error branches remain uncovered; coverage is not claimed to be exhaustive.
+- `go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...`: **No vulnerabilities found** with Go 1.26.11 and the resolved module graph.
+- `go mod verify`: all modules verified.
+- `go build ./cmd/server`: passed; the binary was written outside the repository.
+- `docker compose config --quiet`: passed. Ruby YAML parsing also passed for Compose and both GitHub workflow files.
+- Whitespace checks passed. At verification time, no files were staged and the solution branch contained no commits beyond origin/main.
+
+Go caches were redirected to temporary directories in this environment. The test connection was a local disposable database on port 55432; no external or production database was used. The isolated PostgreSQL server was stopped after verification.
+
+## Behavioral evidence
+
+Real database tests verify successful transfers and exact balances; durable replay through a fresh pool/service; identical HTTP results despite JSON field reordering; payload conflicts; replayable insufficient-funds, missing-wallet, and overflow failures; maximum-int64 transfer amounts; simultaneous duplicate keys; simultaneous conflicting payloads; competing debits with insufficient aggregate funds; opposing-direction transfers; rollback after balance writes; deferred commit failure; cancellation releasing an idempotency claim; retryable lock timeout; rejected invalid state/ledger writes; immutable terminal history; and development seeds preserving balances.
+
+The tests use separate pooled connections and check wallet reconciliation against opening balances and ledger totals. A server integration test verifies missing-schema startup failure, startup against the migrated database, a real HTTP transfer, and clean shutdown following context cancellation. Main connects SIGINT/SIGTERM to that cancellation through Go's standard signal package.
+
+The lost-response case discards a completed result and retries through a new service/pool. It proves replay after a committed outcome, but does not inject an actual network partition during COMMIT. Unknown commit outcomes are handled conservatively by requiring retries with the same key.
+
+## Resolved findings
+
+- NUL identifiers were initially accepted by validation even though PostgreSQL text rejects them. A failing regression test was added, and validation now rejects them before persistence.
+- Connection-refused and closed-connection errors were initially not classified as transient. Regression tests now verify retryable classification.
+- The first vulnerability scan on the installed Go 1.26.4 toolchain reported 14 reachable standard-library vulnerabilities. The project and CI now require Go 1.26.11; the final scan is clean. The system Go installation was not replaced.
+
+## Checks not executed
+
+- Docker container startup and PostgreSQL 17 execution: the local Docker daemon was unavailable. Integration tests used installed PostgreSQL 14.23 instead. CI is configured to exercise PostgreSQL 17 but has not run because the changes have not been pushed.
+- SonarQube: upstream runner/project/secrets are organization-managed. No scan or quality-gate result is claimed.
+- Postman workspace/collection execution: local CLI 1.74.0 crashed during `postman init --json` with `SecItemCopyMatching failed -50` (macOS Keychain) and a segmentation fault. `postman status --json` is unsupported in that CLI version. No Postman workspace result is claimed. Repository contract, saved HTTP examples, and executable Go HTTP tests are provided instead.
+
+## Before submission
+
+Review the implementation and this record, complete Rahul's personal AI-usage statement in AI_USAGE.md, and append later user prompts. Rahul subsequently authorized a local commit. Pushing and PR creation still require separate authorization.
