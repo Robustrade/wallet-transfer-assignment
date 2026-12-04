@@ -44,3 +44,26 @@ the agent's intermediate implementation steps are visible in the Cursor session.
 The attached approved plan specified the Go/PostgreSQL stack, package layout,
 transaction sequence, schema constraints, behavioral tests, documentation, and
 fork/branch/PR delivery steps implemented in this repository.
+
+### Follow-up prompts
+
+> why did you choose kavya as name?
+
+> can check the access with this profile https://github.com/vidyadharbusam
+
+> dont push the code yet
+
+> update the code to fit my branch and create a branch for me.
+
+> So is authentication in scope or not?
+
+> how can I verify this?
+
+> I mean how can I very the endpoints or project that is completed
+
+> can you verify the @ASSIGNMENT.md that every line is fulfilled or not? let me
+> know what is missing?
+
+> ok create a PR with vidyadhar account
+
+> done
