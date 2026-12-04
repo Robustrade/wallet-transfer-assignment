@@ -15,6 +15,7 @@ jobs:
     runs-on: [actions_runner_dev_new]
     env:
       CGO_ENABLED: 1
+      TESTCONTAINERS_RYUK_DISABLED: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4

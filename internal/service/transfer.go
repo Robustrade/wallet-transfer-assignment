@@ -57,8 +57,11 @@ func (s *TransferService) CreateTransfer(
 	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
 	request.FromWalletID = strings.TrimSpace(request.FromWalletID)
 	request.ToWalletID = strings.TrimSpace(request.ToWalletID)
-	if request.IdempotencyKey == "" || request.FromWalletID == "" ||
-		request.ToWalletID == "" || request.Amount <= 0 {
+	if request.IdempotencyKey == "" ||
+		len(request.IdempotencyKey) > MaxIdempotencyKeyBytes ||
+		!validWalletID(request.FromWalletID) ||
+		!validWalletID(request.ToWalletID) ||
+		request.Amount <= 0 {
 		return Result{}, ErrInvalidRequest
 	}
 

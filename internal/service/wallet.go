@@ -21,7 +21,7 @@ func NewWalletService(store *repository.Store) *WalletService {
 
 func (s *WalletService) Create(ctx context.Context, wallet domain.Wallet) (domain.Wallet, error) {
 	wallet.ID = strings.TrimSpace(wallet.ID)
-	if wallet.ID == "" || wallet.Balance < 0 {
+	if !validWalletID(wallet.ID) || wallet.Balance < 0 {
 		return domain.Wallet{}, ErrInvalidWallet
 	}
 	if err := s.store.CreateWallet(ctx, wallet); err != nil {
@@ -32,7 +32,7 @@ func (s *WalletService) Create(ctx context.Context, wallet domain.Wallet) (domai
 
 func (s *WalletService) Get(ctx context.Context, id string) (domain.Wallet, error) {
 	id = strings.TrimSpace(id)
-	if id == "" {
+	if !validWalletID(id) {
 		return domain.Wallet{}, ErrInvalidWallet
 	}
 	return s.store.GetWallet(ctx, id)

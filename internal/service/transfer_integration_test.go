@@ -40,7 +40,9 @@ func TestMain(m *testing.M) {
 
 func setupDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	testcontainers.SkipIfProviderIsNotHealthy(t)
+	if os.Getenv("CI") == "" {
+		testcontainers.SkipIfProviderIsNotHealthy(t)
+	}
 	testOnce.Do(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
@@ -380,5 +382,48 @@ func TestDatabaseRejectsProcessedTransferWithoutBalancedLedger(t *testing.T) {
 	}
 	if err := tx.Commit(context.Background()); err == nil {
 		t.Fatal("commit succeeded, want deferred ledger constraint violation")
+	}
+}
+
+func TestLedgerEntriesAreAppendOnly(t *testing.T) {
+	transfers, wallets, pool := newServices(t)
+	seedWallets(t, wallets,
+		domain.Wallet{ID: "source", Balance: 100},
+		domain.Wallet{ID: "destination", Balance: 0},
+	)
+	_, err := transfers.CreateTransfer(context.Background(), service.TransferRequest{
+		IdempotencyKey: "append-only",
+		FromWalletID:   "source",
+		ToWalletID:     "destination",
+		Amount:         10,
+	})
+	if err != nil {
+		t.Fatalf("create transfer: %v", err)
+	}
+
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE ledger_entries SET transfer_id = 'another-transfer'
+	`); err == nil {
+		t.Fatal("ledger update succeeded, want append-only violation")
+	}
+	if _, err := pool.Exec(context.Background(), "DELETE FROM ledger_entries"); err == nil {
+		t.Fatal("ledger delete succeeded, want append-only violation")
+	}
+}
+
+func TestMigrationsAreTrackedAndIdempotent(t *testing.T) {
+	pool := setupDatabase(t)
+	if err := database.Migrate(context.Background(), pool); err != nil {
+		t.Fatalf("run migrations again: %v", err)
+	}
+
+	var count int
+	if err := pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM schema_migrations",
+	).Scan(&count); err != nil {
+		t.Fatalf("count migrations: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("migration count = %d, want 1", count)
 	}
 }

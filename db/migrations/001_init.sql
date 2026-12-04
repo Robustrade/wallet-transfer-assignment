@@ -1,15 +1,18 @@
 CREATE TABLE IF NOT EXISTS wallets (
-    id          text PRIMARY KEY,
+    id          text PRIMARY KEY CHECK (octet_length(id) BETWEEN 1 AND 128),
     balance     bigint NOT NULL CHECK (balance >= 0),
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS transfers (
-    id                text PRIMARY KEY,
-    idempotency_key   text NOT NULL UNIQUE,
-    from_wallet_id    text NOT NULL,
-    to_wallet_id      text NOT NULL,
+    id                text PRIMARY KEY CHECK (octet_length(id) BETWEEN 1 AND 64),
+    idempotency_key   text NOT NULL UNIQUE
+                          CHECK (octet_length(idempotency_key) BETWEEN 1 AND 255),
+    from_wallet_id    text NOT NULL
+                          CHECK (octet_length(from_wallet_id) BETWEEN 1 AND 128),
+    to_wallet_id      text NOT NULL
+                          CHECK (octet_length(to_wallet_id) BETWEEN 1 AND 128),
     amount            bigint NOT NULL CHECK (amount > 0),
     status            text NOT NULL CHECK (status IN ('PENDING', 'PROCESSED', 'FAILED')),
     failure_code      text,
@@ -27,9 +30,11 @@ CREATE INDEX IF NOT EXISTS transfers_to_wallet_idx
     ON transfers (to_wallet_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS ledger_entries (
-    id            text PRIMARY KEY,
-    wallet_id     text NOT NULL REFERENCES wallets(id),
-    transfer_id   text NOT NULL REFERENCES transfers(id) ON DELETE RESTRICT,
+    id            text PRIMARY KEY CHECK (octet_length(id) BETWEEN 1 AND 64),
+    wallet_id     text NOT NULL REFERENCES wallets(id)
+                       CHECK (octet_length(wallet_id) BETWEEN 1 AND 128),
+    transfer_id   text NOT NULL REFERENCES transfers(id) ON DELETE RESTRICT
+                       CHECK (octet_length(transfer_id) BETWEEN 1 AND 64),
     entry_type    text NOT NULL CHECK (entry_type IN ('DEBIT', 'CREDIT')),
     amount        bigint NOT NULL CHECK (amount > 0),
     created_at    timestamptz NOT NULL DEFAULT now(),
@@ -38,6 +43,22 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 
 CREATE INDEX IF NOT EXISTS ledger_entries_wallet_idx
     ON ledger_entries (wallet_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION reject_ledger_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'ledger entries are append-only'
+        USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ledger_entries_immutable ON ledger_entries;
+CREATE TRIGGER ledger_entries_immutable
+BEFORE UPDATE OR DELETE ON ledger_entries
+FOR EACH ROW
+EXECUTE FUNCTION reject_ledger_mutation();
 
 CREATE OR REPLACE FUNCTION enforce_transfer_ledger_balance()
 RETURNS trigger
@@ -111,14 +132,15 @@ EXECUTE FUNCTION enforce_transfer_ledger_balance();
 
 DROP TRIGGER IF EXISTS ledger_entries_balance ON ledger_entries;
 CREATE CONSTRAINT TRIGGER ledger_entries_balance
-AFTER INSERT OR UPDATE OR DELETE ON ledger_entries
+AFTER INSERT ON ledger_entries
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW
 EXECUTE FUNCTION enforce_transfer_ledger_balance();
 
 CREATE TABLE IF NOT EXISTS idempotency_records (
-    idempotency_key  text PRIMARY KEY,
-    request_hash     text NOT NULL,
+    idempotency_key  text PRIMARY KEY
+                         CHECK (octet_length(idempotency_key) BETWEEN 1 AND 255),
+    request_hash     text NOT NULL CHECK (octet_length(request_hash) = 64),
     response_status  integer,
     response_body    bytea,
     created_at       timestamptz NOT NULL DEFAULT now(),

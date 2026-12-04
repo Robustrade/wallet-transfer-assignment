@@ -67,3 +67,11 @@ fork/branch/PR delivery steps implemented in this repository.
 > ok create a PR with vidyadhar account
 
 > done
+
+> can you check that copilot added comments?
+
+> can you fix locally first and let me review
+
+> How did you fix the ledger append-only?
+
+> ok push this code

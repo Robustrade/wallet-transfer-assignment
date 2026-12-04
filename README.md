@@ -62,13 +62,19 @@ go vet ./...
 golangci-lint run ./...
 ```
 
+If Ryuk cannot start in a restricted local Docker environment, run tests with
+`TESTCONTAINERS_RYUK_DISABLED=true`; tests still terminate their PostgreSQL
+container explicitly. CI always requires a working Docker provider and fails
+rather than skipping the PostgreSQL suite.
+
 The supplied CI workflow runs these checks directly with `CGO_ENABLED=1`.
 
 ## API
 
 - `POST /transfers` — transfer a positive integer amount in minor units.
   Success is `201`; insufficient funds and self-transfers are `422`; a missing
-  wallet is `404`; an idempotency conflict is `409`.
+  wallet is `404`; an idempotency conflict is `409`. Idempotency keys are
+  limited to 255 bytes and wallet IDs to 128 bytes.
 - `POST /wallets` — create a wallet from
   `{"id":"wallet_1","balance":1000}`. This setup endpoint keeps the assignment
   runnable.

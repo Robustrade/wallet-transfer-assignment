@@ -23,6 +23,10 @@ and do not consume the key.
 Supporting `POST /wallets` and `GET /wallets/{id}` endpoints make the service
 self-contained for evaluation.
 
+Wallet IDs are limited to 128 UTF-8 bytes and idempotency keys to 255 bytes.
+The service validates these limits before opening a database transaction, and
+the schema repeats them as integrity constraints.
+
 ## Data and invariants
 
 - Money is represented as signed 64-bit integer minor units. Floating point is
@@ -38,7 +42,8 @@ The ledger is append-only. Balance updates and ledger writes occur in the same
 database transaction, so neither representation can commit without the other.
 A deferred constraint trigger also rejects a commit unless a `PROCESSED`
 transfer has exactly one matching source debit and destination credit (and a
-non-processed transfer has no ledger entries).
+non-processed transfer has no ledger entries). A separate trigger rejects every
+ledger update or deletion.
 
 ## Transaction and concurrency strategy
 
@@ -78,6 +83,10 @@ A response lost after commit is recovered from the durable idempotency record.
 
 Unexpected database errors are logged with the request path and error. The API
 does not expose database details.
+
+Schema migrations are embedded, recorded in `schema_migrations`, and applied
+once inside transactions. A PostgreSQL advisory lock serializes migration work
+across service instances during startup.
 
 ## Testing strategy
 
