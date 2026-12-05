@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"wallet/entity"
+	"wallet/features/idempotency"
 	"wallet/features/transaction_runner"
 )
 
@@ -293,21 +294,21 @@ func TestFailedReplayAfterTopUp(t *testing.T) {
 func assertPairs(t *testing.T, database *sql.DB) {
 	t.Helper()
 	const query = `
-		SELECT count(*) FROM (
-			SELECT t.id
-			FROM transfers t
-			LEFT JOIN ledger_entries e ON e.transfer_id = t.id
-			GROUP BY t.id
-			HAVING (
-				t.status = 'PROCESSED' AND (
-					count(e.id) <> 2 OR
-					count(*) FILTER (WHERE entry_type = 'DEBIT' AND e.wallet_id = t.from_wallet_id AND e.amount_paise = t.amount) <> 1 OR
-					count(*) FILTER (WHERE entry_type = 'CREDIT' AND e.wallet_id = t.to_wallet_id AND e.amount_paise = t.amount) <> 1
-				)
-			) OR (
-				t.status <> 'PROCESSED' AND count(e.id) <> 0
-			)
-		) invalid`
+       SELECT count(*) FROM (
+          SELECT t.id
+          FROM transfers t
+          LEFT JOIN ledger_entries e ON e.transfer_id = t.id
+          GROUP BY t.id
+          HAVING (
+             t.status = 'PROCESSED' AND (
+                count(e.id) <> 2 OR
+                count(*) FILTER (WHERE entry_type = 'DEBIT' AND e.wallet_id = t.from_wallet_id AND e.amount_paise = t.amount) <> 1 OR
+                count(*) FILTER (WHERE entry_type = 'CREDIT' AND e.wallet_id = t.to_wallet_id AND e.amount_paise = t.amount) <> 1
+             )
+          ) OR (
+             t.status <> 'PROCESSED' AND count(e.id) <> 0
+          )
+       ) invalid`
 	assertCount(t, database, query, 0)
 }
 
@@ -475,4 +476,99 @@ func TestCreateWithCanceledContext(t *testing.T) {
 	if !errors.Is(err, entity.ErrUnavailable) || !errors.Is(err, context.Canceled) || result != (entity.TransferMeta{}) {
 		t.Fatalf("got result=%+v err=%v", result, err)
 	}
+}
+
+func TestWaitingSameKeyRequestTakesOverAfterRollback(t *testing.T) {
+	database, service := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Simulate request A after it has claimed the key, while it still owns
+	// the open transaction. The migration defers the transfer foreign key.
+	first, err := database.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Rollback()
+
+	var firstPID int
+	if err := first.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&firstPID); err != nil {
+		t.Fatal(err)
+	}
+	request := newTransferReq("takeover", "a", "b", 80)
+	_, err = first.ExecContext(ctx, `
+		INSERT INTO idempotency_records (key, transfer_id, request_signature)
+		VALUES ($1, $2, $3)`, request.IdempotencyKey, "rolled-back-transfer", idempotency.Signature(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type outcome struct {
+		meta entity.TransferMeta
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		defer close(done)
+		meta, err := service.Create(ctx, request)
+		done <- outcome{meta, err}
+	}()
+	// On an assertion failure, release A and join B before schema cleanup.
+	defer func() {
+		cancel()
+		_ = first.Rollback()
+		for range done {
+		}
+	}()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var waiting bool
+		err := database.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity
+				WHERE $1 = ANY(pg_blocking_pids(pid))
+				  AND query ILIKE '%INSERT INTO idempotency_records%'
+			)`, firstPID).Scan(&waiting)
+		if err != nil {
+			t.Fatalf("observe second request waiting on the claim: %v", err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case early := <-done:
+			t.Fatalf("second request returned before the first rolled back: %+v, %v", early.meta, early.err)
+		case <-ctx.Done():
+			t.Fatalf("second request never blocked on the first key claim: %v", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+
+	if err := first.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		if result.err != nil || result.meta.Status != entity.TransferProcessed ||
+			result.meta.Replayed || result.meta.TransferId == "" || result.meta.TransferId == "rolled-back-transfer" {
+			t.Fatalf("expected a newly processed transfer: %+v, %v", result.meta, result.err)
+		}
+		var claimedID string
+		if err := database.QueryRowContext(ctx,
+			"SELECT transfer_id FROM idempotency_records WHERE key=$1", request.IdempotencyKey,
+		).Scan(&claimedID); err != nil || claimedID != result.meta.TransferId {
+			t.Fatalf("claim belongs to %q, want %q: %v", claimedID, result.meta.TransferId, err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("second request did not complete after rollback: %v", ctx.Err())
+	}
+
+	assertCount(t, database, "SELECT balance FROM wallets WHERE id='a'", 20)
+	assertCount(t, database, "SELECT balance FROM wallets WHERE id='b'", 80)
+	assertCount(t, database, "SELECT count(*) FROM transfers WHERE status='PROCESSED'", 1)
+	assertCount(t, database, "SELECT count(*) FROM transfers", 1)
+	assertCount(t, database, "SELECT count(*) FROM idempotency_records", 1)
+	assertCount(t, database, "SELECT count(*) FROM ledger_entries", 2)
+	assertPairs(t, database)
 }
