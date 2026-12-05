@@ -3,6 +3,7 @@ package transaction_runner
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -43,10 +44,15 @@ func (s *Service) Create(ctx context.Context, request entity.TransferRequestInpu
 
 	result, err := CreateDeps(tx).Create(ctx, request)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return entity.TransferMeta{}, fmt.Errorf(
+				"execute transfer: %w: %w",
+				entity.ErrUnavailable,
+				err,
+			)
+		}
+
 		return entity.TransferMeta{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return entity.TransferMeta{}, fmt.Errorf("confirm transfer commit: %w: %w", entity.ErrUnavailable, err)
 	}
 	return result, nil
 }
