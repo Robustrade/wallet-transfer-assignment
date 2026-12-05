@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: wallet
+      POSTGRES_PASSWORD: wallet_dev
+      POSTGRES_DB: wallet
+    volumes:
+      - wallet_data:/var/lib/postgresql/data
+      - ./migration/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ./deploy/002_seed.sql:/docker-entrypoint-initdb.d/002_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wallet -d wallet -h 127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgres://wallet:wallet_dev@db:5432/wallet?sslmode=disable
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: source
+    environment:
+      TEST_DATABASE_URL: postgres://wallet:wallet_dev@db:5432/wallet?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["go", "test", "-race", "-count=1", "./..."]
+volumes:
+  wallet_data:
