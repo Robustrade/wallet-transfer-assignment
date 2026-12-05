@@ -70,7 +70,11 @@ func run(log *slog.Logger) error {
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			return err
 		}
-		return <-serverErr
+		err := <-serverErr
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
 	}
 }
 

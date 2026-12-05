@@ -54,5 +54,12 @@ func (s *Service) Create(ctx context.Context, request entity.TransferRequestInpu
 
 		return entity.TransferMeta{}, err
 	}
+
+	if err := tx.Commit(); err != nil {
+		return entity.TransferMeta{}, fmt.Errorf(
+			"confirm transfer commit: %w: %w", entity.ErrUnavailable, err,
+		)
+	}
+
 	return result, nil
 }
