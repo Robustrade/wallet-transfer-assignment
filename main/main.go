@@ -89,6 +89,8 @@ func initDB() (*sql.DB, error) {
 		return nil, err
 	}
 
+	db.SetMaxOpenConns(10)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
