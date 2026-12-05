@@ -1,0 +1,456 @@
+# Run from top to bottom on the seeded development database. Amounts are INR paise.
+# First request sets a fresh key prefix. Full runs move wallet_1 down by 2100 paise and
+# wallet_2 up by 2100 paise. Keep wallet_3 empty for the insufficient-funds cases.
+# Concurrency, forced ledger rollback, and ambiguous commits need integration tests.
+@baseUrl = http://localhost:8080
+
+### Process a new transfer
+< {% client.global.set("prefix", "run-" + Date.now()); %}
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-success",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Process a new transfer", function () {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+        client.assert(response.body.status === "PROCESSED" && !!response.body.transferId, "Missing processed transfer");
+        client.assert(response.body.amount === 1050 && response.body.fromWalletId === "wallet_1" && response.body.toWalletId === "wallet_2", "Incorrect transfer details");
+        client.global.set("originalTransferId", response.body.transferId);
+    });
+%}
+
+### Replay the same transfer
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-success",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Replay the same transfer", function () {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+        client.assert(response.body.status === "PROCESSED" && response.body.transferId === client.global.get("originalTransferId"), "Expected original transfer");
+    });
+%}
+
+### Reject changed amount with the same key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-success",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1051
+}
+
+> {%
+    client.test("Reject changed amount with the same key", function () {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+        client.assert(response.body.code === "IDEMPOTENCY_CONFLICT", "Unexpected error code");
+    });
+%}
+
+### Reject changed sender with the same key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-success",
+  "fromWalletId": "wallet_3",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Reject changed sender with the same key", function () {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+        client.assert(response.body.code === "IDEMPOTENCY_CONFLICT", "Unexpected error code");
+    });
+%}
+
+### Reject changed recipient with the same key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-success",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_3",
+  "amount": 1050
+}
+
+> {%
+    client.test("Reject changed recipient with the same key", function () {
+        client.assert(response.status === 409, "Expected 409, got " + response.status);
+        client.assert(response.body.code === "IDEMPOTENCY_CONFLICT", "Unexpected error code");
+    });
+%}
+
+### Allow identical details with a fresh key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-new",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Allow identical details with a fresh key", function () {
+        client.assert(response.status === 201, "Expected 201, got " + response.status);
+        client.assert(!!response.body.transferId && response.body.transferId !== client.global.get("originalTransferId") && response.body.status === "PROCESSED", "Expected a new transfer");
+    });
+%}
+
+### Save insufficient funds
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-funds",
+  "fromWalletId": "wallet_3",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Save insufficient funds", function () {
+        client.assert(response.status === 422, "Expected 422, got " + response.status);
+        client.assert(response.body.status === "FAILED" && response.body.failureCode === "INSUFFICIENT_FUNDS" && !!response.body.transferId, "Expected a saved insufficient-funds result");
+        client.global.set("failedTransferId", response.body.transferId);
+    });
+%}
+
+### Replay saved insufficient funds
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-funds",
+  "fromWalletId": "wallet_3",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Replay saved insufficient funds", function () {
+        client.assert(response.status === 422, "Expected 422, got " + response.status);
+        client.assert(response.body.status === "FAILED" && response.body.failureCode === "INSUFFICIENT_FUNDS" && !!response.body.transferId, "Expected a saved insufficient-funds result");
+        client.assert(response.body.transferId === client.global.get("failedTransferId"), "Expected original failed transfer");
+    });
+%}
+
+### Unknown fromWalletId
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-missing-fromWalletId",
+  "fromWalletId": "missing_wallet",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Unknown fromWalletId", function () {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+        client.assert(response.body.code === "WALLET_NOT_FOUND", "Unexpected error code");
+    });
+%}
+
+### Unknown toWalletId
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-missing-toWalletId",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "missing_wallet",
+  "amount": 1050
+}
+
+> {%
+    client.test("Unknown toWalletId", function () {
+        client.assert(response.status === 404, "Expected 404, got " + response.status);
+        client.assert(response.body.code === "WALLET_NOT_FOUND", "Unexpected error code");
+    });
+%}
+
+### Missing key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Missing key", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Blank key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "  ",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Blank key", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Missing sender
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-2",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Missing sender", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Missing recipient
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-3",
+  "fromWalletId": "wallet_1",
+  "amount": 1050
+}
+
+> {%
+    client.test("Missing recipient", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Missing amount
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-4",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2"
+}
+
+> {%
+    client.test("Missing amount", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Self transfer
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-5",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_1",
+  "amount": 1050
+}
+
+> {%
+    client.test("Self transfer", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Zero amount
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-6",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 0
+}
+
+> {%
+    client.test("Zero amount", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Negative amount
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-7",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": -1
+}
+
+> {%
+    client.test("Negative amount", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Fractional amount
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-8",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1.5
+}
+
+> {%
+    client.test("Fractional amount", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### String amount
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-9",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": "1050"
+}
+
+> {%
+    client.test("String amount", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Out of int64 range
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-10",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 9223372036854775808
+}
+
+> {%
+    client.test("Out of int64 range", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Unknown JSON field
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "{{prefix}}-invalid-11",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050,
+  "extra": true
+}
+
+> {%
+    client.test("Unknown JSON field", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Overlong key
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{
+  "idempotencyKey": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+  "fromWalletId": "wallet_1",
+  "toWalletId": "wallet_2",
+  "amount": 1050
+}
+
+> {%
+    client.test("Overlong key", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Malformed JSON
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{"amount":
+
+> {%
+    client.test("Malformed JSON", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Trailing JSON object
+POST {{baseUrl}}/transfers
+Content-Type: application/json
+
+{"idempotencyKey": "{{prefix}}-success", "fromWalletId": "wallet_1", "toWalletId": "wallet_2", "amount": 1050} {}
+
+> {%
+    client.test("Trailing JSON object", function () {
+        client.assert(response.status === 400, "Expected 400, got " + response.status);
+        client.assert(response.body.code === "INVALID_REQUEST", "Unexpected error code");
+    });
+%}
+
+### Unsupported HTTP method
+GET {{baseUrl}}/transfers
+
+> {%
+    client.test("Only POST is allowed", function () {
+        client.assert(response.status === 405, "Expected 405");
+    });
+%}
