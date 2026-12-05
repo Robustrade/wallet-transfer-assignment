@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -41,41 +42,56 @@ func run(log *slog.Logger) error {
 		Handler:           routes.New(txRunner, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      20 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
 	defer stop()
+
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
 
 	serverErr := make(chan error, 1)
 	go func() {
-		serverErr <- server.ListenAndServe()
+		serverErr <- server.Serve(listener)
 	}()
 
-	log.Info("listening", "addr", addr)
+	log.Info("listening", "addr", listener.Addr().String())
 
 	select {
 	case err := <-serverErr:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-		return nil
-
-	case <-ctx.Done():
-		log.Info("shutting down server")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
-		defer cancel()
-
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			return err
-		}
-		err := <-serverErr
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
 		return err
+
+	case <-ctx.Done():
+		log.Info("shutting down server")
 	}
+
+	shutdownCtx, cancel := context.WithTimeout(
+		context.Background(),
+		35*time.Second,
+	)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		return errors.Join(err, server.Close())
+	}
+
+	err = <-serverErr
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+
+	return err
 }
 
 func initDB() (*sql.DB, error) {
@@ -106,5 +122,6 @@ func getEnvOrDefault(key, fallback string) string {
 	if val := os.Getenv(key); val != "" {
 		return val
 	}
+
 	return fallback
 }
