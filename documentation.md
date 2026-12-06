@@ -207,7 +207,7 @@ The service and HTTP tests run against Postgres instead of mocks. The properties
 
 ## 4. Schema decisions
 
-The schema is in [0001_init.sql](db/migrations/0001_init.sql), with changes in [0002](db/migrations/0002_no_committed_pending_transfers.sql), [0003](db/migrations/0003_transaction_failure_reason.sql) and [0004](db/migrations/0004_balance_limit_failure_reason.sql).
+The schema is in [0001_init.sql](db/migrations/0001_init.sql), with changes in [0002](db/migrations/0002_no_committed_pending_transfers.sql), [0003](db/migrations/0003_transaction_failure_reason.sql), [0004](db/migrations/0004_balance_limit_failure_reason.sql) and [0005](db/migrations/0005_ledger_append_only.sql).
 
 ```mermaid
 erDiagram
@@ -280,6 +280,7 @@ erDiagram
 | `transactions_guard` (0001, replaced in 0003) | `BEFORE INSERT OR UPDATE OR DELETE` on `transactions` | A transfer must be created `PENDING`. Only a `PENDING` transfer can change. Only `status` and `failure_reason` can change. Transfers can never be deleted. Together these make `PROCESSED` and `FAILED` final. |
 | `transactions_check_ledger` (0001) | Deferred constraint trigger, `AFTER UPDATE OF status`, runs at `COMMIT` | A `PROCESSED` transfer has exactly two entries: one DEBIT of the source and one CREDIT of the destination, both for the transfer's amount and currency. A `FAILED` transfer has no ledger. |
 | `transactions_check_not_pending` (0002) | Deferred constraint trigger, `AFTER INSERT`, runs at `COMMIT` | No transfer is committed while still `PENDING` (D6). It re-reads the row, because `NEW` is the row as inserted, which is always `PENDING`. |
+| `ledger_transactions_guard`, `ledger_entries_guard` (0005) | `BEFORE INSERT OR UPDATE OR DELETE` on each ledger table | The ledger is append-only. Ledger rows can never be updated or deleted. A row can be inserted only while its transfer is `PENDING`, which is only inside the transaction that creates it. After commit, no entry can be added to a `PROCESSED` transfer and no ledger can be given to a `FAILED` one. Without this, `transactions_check_ledger` checks the entries only when the status changes. |
 
 **Why deferred:** the ledger rows are written *after* the status row exists. The checks must see the finished transaction, not each statement on its own.
 
@@ -342,7 +343,7 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 |---|---|---|
 | 1. `POST /transfers`, idempotent, atomic | ✅ Met | API field names and id format differ from the brief (7.2). The response has no transfer id (7.2). |
 | 2. Wallet balances correct under concurrency | ✅ Met | Opening balances are not in the ledger (7.3). |
-| 3. Double-entry ledger, always balances | ✅ Met per transfer | Ledger rows are not append-only, and nothing in the database ties `balance` to the ledger (7.3). |
+| 3. Double-entry ledger, always balances | ✅ Met | The ledger is append-only (0005). Nothing in the database ties `balance` to the ledger (7.3). |
 | 4. `PENDING → PROCESSED / FAILED`, safe under retries | ✅ Met | None. The database enforces the transitions. |
 | 5. Concurrency safety, strategy justified | ✅ Met | No lock or statement timeouts (7.5). |
 | 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. `accounts.status` has no `CHECK`. The `ledger_entries(account_id)` index is missing (7.3). |
@@ -365,7 +366,6 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 
 ### 7.3 Schema and data integrity
 
-- **The ledger is not append-only.** No trigger stops an `UPDATE` or `DELETE` on `ledger_entries` or `ledger_transactions`, or an extra entry being inserted under a `PROCESSED` transfer after commit. `transactions_check_ledger` fires only when the transfer's status changes.
 - **Nothing in the database ties `accounts.balance` to the ledger.** `UPDATE accounts SET balance = …` succeeds without any ledger entry. The test helper `setBalance` does exactly this. The invariant `balance = opening + credits − debits` is checked only in tests.
 - **Opening balances are not in the ledger.** Wallets are created with a balance directly (seed data: Rs 50,000 each), with no funding entry. Balances therefore cannot be rebuilt from the ledger alone, and there is no top-up or deposit flow that goes through it.
 - **`accounts.status` has no `CHECK` constraint.** `ACTIVE`, `FROZEN` and `CLOSED` exist only as Go constants, so any string can be stored. `accounts.currency` also lacks the `^[A-Z]{3}$` check that `transactions.currency` has.
@@ -410,7 +410,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 ### 7.7 Testing
 
 - `router_test.go` has a skip path for "no database" that can never run: `testdb.Open` never returns `ErrNoDatabase`, because `TEST_DATABASE_URL` has a default. Its comments describe behaviour that no longer exists. In practice, with no database the fake-service handler tests fail too, because `TestMain` exits.
-- There is no direct test of the trigger invariants: inserting a transfer that is not `PENDING`, deleting a transfer, committing `PENDING`, or a `PROCESSED` transfer with a wrong ledger. `FinalStatesCannotChange` covers the state-machine part only.
+- There is no direct test of the trigger invariants: inserting a transfer that is not `PENDING`, deleting a transfer, committing `PENDING`, or a `PROCESSED` transfer with a wrong ledger. `FinalStatesCannotChange` covers the state-machine part, and `TestLedger_IsAppendOnlyAfterCommit` covers the ledger guard (0005).
 - There are no repository-level tests and no unit tests of the service against fakes.
 
 ### 7.8 Process and submission
@@ -434,12 +434,13 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ## 8. Testing
 
-There are 25 test functions with table-driven subtests. All pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22. The three added since are `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted` and `TestTransferState_BalanceLimitEndsFailed`.
+There are 26 test functions with table-driven subtests. All pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22. The four added since are `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed` and `TestLedger_IsAppendOnlyAfterCommit`.
 
 | Suite | Runs against | Focus |
 |---|---|---|
 | [transfer_test.go](internal/wallet/transaction/transfer_test.go) | Real Postgres | Execution, atomicity, ledger invariants, idempotency (sequential, concurrent, failed, reused key), state machine, double-spend, deadlock |
 | [router_test.go](internal/router/router_test.go) | Real Postgres | HTTP contract: 201 on success, identical retry response, 400 on invalid input |
+| [schema_test.go](internal/wallet/transaction/schema_test.go) | Real Postgres | Invariants the database enforces by itself, whoever writes to it |
 | [handler_test.go](internal/router/handler_test.go) | Fake service | Error → status mapping, internal errors hidden, request/response passthrough |
 
 **Test isolation.** `testdb.Open(name)` drops and recreates a Postgres schema per test package and loads every migration into it. `go test ./...` runs packages in parallel, and each package uses its own schema. `testdb.Reset` truncates the tables before each test.
