@@ -354,7 +354,7 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 | Idempotency: storage, detection, original result, no duplicate side effects | ✅ Met | Keys are not scoped per client. The edge-case inputs that returned 500 are fixed (7.4). |
 | Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | No database lock or statement timeouts. Transient errors such as deadlock or serialization failure are not retried and surface as 500 (7.5). |
 | Testing: execution, idempotency, ledger, failures, concurrency | ✅ Met | Small gaps in edge-case coverage (7.7). |
-| Documentation-first workflow | ⚠️ Partial | Before this document there was no design note or solution README. There is no `.env.example` (7.8). |
+| Documentation-first workflow | ⚠️ Partial | Before this document there was no design note or solution README (7.8). |
 | Submission: PR with schema, idempotency, concurrency, trade-offs | ⚠️ Pending | The branch has one commit, `Solution`. The PR description still has to be written; sections 3 to 6 above can be used for it (7.8). |
 | AI usage: tool, how it is used, **full transcript** | ⚠️ Partial | [transcripts/SUMMARY.md](transcripts/SUMMARY.md) is a summary. The raw `.jsonl` transcripts are not in the repo (7.8). |
 | Optional: balance API, history API, logging, metrics | ❌ Not done | Only Gin's default request logger (7.9). |
@@ -412,7 +412,6 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 ### 7.8 Process and submission
 
 - **Commit history:** a single commit called `Solution` on `solution/saisurya`. [evaluation_guide.md](evaluation_guide.md) §6 looks for topical commits with clear messages.
-- **No `.env.example`.** `transcripts/SUMMARY.md` says it lists the settings, but the file is not in the repo. `.gitignore`'s `.env.*` pattern would also ignore it. Add `!.env.example` to `.gitignore`.
 - **No solution README** explaining how to run and test the service. The usage notes are in the `Makefile` header comments only. Section 9 below covers this.
 - **AI transcript:** the brief asks for the full session transcript, in the repo or by email. The repo holds only a summary, and it notes that the raw `.jsonl` files are outside the repository.
 
@@ -465,7 +464,7 @@ make db-reset   # drop and rebuild wallet_db from migrations + seed
 go test -race -count=1 ./...   # with the race detector (wallet_test must exist)
 ```
 
-Settings come from the environment, then `.env`, then defaults:
+Settings come from the environment, then `.env`, then defaults. [.env.example](.env.example) lists them all, and `cp .env.example .env` gives a working local setup. A variable set in the environment, even to an empty string, wins over `.env`; an empty value then falls back to the default.
 
 | Variable | Default |
 |---|---|
