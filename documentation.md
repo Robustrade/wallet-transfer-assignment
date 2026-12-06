@@ -442,7 +442,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ## 8. Testing
 
-All tests pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22 test functions. Tests added since:
+All tests pass with `go test -race -count=1 ./...` against a local Postgres. [TEST_REPORT.md](TEST_REPORT.md) has the latest run: the date and time, the environment, every test and subtest with its result, and any errors found. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22 test functions. Tests added since:
 
 - input validation: `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`
 - database invariants ([schema_test.go](internal/wallet/transaction/schema_test.go)): `TestLedger_IsAppendOnlyAfterCommit`, `TestLedger_UnbalancedTransferCannotCommit`, `TestWallet_StatusAndCurrencyMustBeValid`
