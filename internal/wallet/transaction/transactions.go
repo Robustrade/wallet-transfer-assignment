@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 	"wallet-transfer-app/version1/internal/models"
 	walletpersistancedb "wallet-transfer-app/version1/internal/wallet-persistance-db"
 
@@ -23,14 +26,8 @@ func NewWalletTransfer(pool *pgxpool.Pool) *WalletTransfer {
 // idempotency key that was already used gets back the original result, or the
 // original error if that transfer failed.
 func (wt *WalletTransfer) InitiateTransfer(ctx context.Context, req *models.TransferRequest) (*models.TransferResponse, error) {
-	if req.IdempotencyKey == "" {
-		return nil, ErrMissingIdempotencyKey
-	}
-	if req.Amount == 0 {
-		return nil, ErrInvalidAmount
-	}
-	if req.SourceAccountID == req.DestinationAccountID {
-		return nil, ErrSameAccount
+	if err := validateRequest(req); err != nil {
+		return nil, err
 	}
 
 	// Fast path for a retry of a transfer that already happened.
@@ -136,6 +133,26 @@ func (wt *WalletTransfer) transfer(ctx context.Context, req *models.TransferRequ
 	return txn, nil
 }
 
+// validateRequest rejects a request that can never succeed, before anything is
+// read or stored. Nothing is recorded, so a retry gets the same error again.
+func validateRequest(req *models.TransferRequest) error {
+	switch {
+	case strings.TrimSpace(req.IdempotencyKey) == "":
+		return ErrMissingIdempotencyKey
+	case utf8.RuneCountInString(req.IdempotencyKey) > maxIdempotencyKeyLength:
+		return ErrIdempotencyKeyTooLong
+	case strings.ContainsFunc(req.IdempotencyKey, unicode.IsControl): // Postgres cannot store NUL in text
+		return ErrInvalidIdempotencyKey
+	case req.Amount == 0:
+		return ErrInvalidAmount
+	case req.Amount > maxAmount:
+		return ErrAmountTooLarge
+	case req.SourceAccountID == req.DestinationAccountID:
+		return ErrSameAccount
+	}
+	return nil
+}
+
 // checkTransfer applies the business rules to the locked accounts.
 func checkTransfer(source, destination *walletpersistancedb.Account, amount uint64) error {
 	switch {
@@ -145,6 +162,8 @@ func checkTransfer(source, destination *walletpersistancedb.Account, amount uint
 		return ErrCurrencyMismatch
 	case source.Balance < amount: // also keeps the uint64 subtraction from wrapping
 		return ErrInsufficientFunds
+	case amount > maxAmount-destination.Balance: // the new balance would not fit in bigint
+		return ErrBalanceLimitExceeded
 	}
 	return nil
 }

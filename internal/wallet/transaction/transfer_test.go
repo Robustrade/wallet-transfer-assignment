@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -52,6 +54,9 @@ func TestTransfer_RejectedTransfersHaveNoSideEffects(t *testing.T) {
 		{"zero amount", func(t *testing.T) (uuid.UUID, uuid.UUID, uint64) {
 			return wallet(t, 1000), wallet(t, 0), 0
 		}, transaction.ErrInvalidAmount},
+		{"amount above the largest storable amount", func(t *testing.T) (uuid.UUID, uuid.UUID, uint64) {
+			return wallet(t, 1000), wallet(t, 0), math.MaxInt64 + 1
+		}, transaction.ErrAmountTooLarge},
 		{"same source and destination", func(t *testing.T) (uuid.UUID, uuid.UUID, uint64) {
 			a := wallet(t, 1000)
 			return a, a, 100
@@ -74,6 +79,9 @@ func TestTransfer_RejectedTransfersHaveNoSideEffects(t *testing.T) {
 		{"currency mismatch", func(t *testing.T) (uuid.UUID, uuid.UUID, uint64) {
 			return wallet(t, 1000), walletWith(t, 0, "USD", "ACTIVE"), 100
 		}, transaction.ErrCurrencyMismatch},
+		{"destination balance would exceed the largest storable balance", func(t *testing.T) (uuid.UUID, uuid.UUID, uint64) {
+			return wallet(t, 1000), wallet(t, math.MaxInt64-50), 100
+		}, transaction.ErrBalanceLimitExceeded},
 	}
 
 	for _, tc := range tests {
@@ -354,6 +362,50 @@ func TestIdempotency_MissingKeyIsRejected(t *testing.T) {
 	requireNoMoneyMoved(t)
 }
 
+// A blank, over-long or unprintable key is rejected before anything is stored; a key of the
+// largest allowed length (255 characters, not bytes) is accepted.
+func TestIdempotency_InvalidKeyIsRejected(t *testing.T) {
+	tests := []struct {
+		name    string
+		key     string
+		wantErr error
+	}{
+		{"only spaces", "   ", transaction.ErrMissingIdempotencyKey},
+		{"only whitespace", " \t\n", transaction.ErrMissingIdempotencyKey},
+		{"256 characters", strings.Repeat("k", 256), transaction.ErrIdempotencyKeyTooLong},
+		{"256 multi-byte characters", strings.Repeat("é", 256), transaction.ErrIdempotencyKeyTooLong},
+		{"NUL character", "a\x00b", transaction.ErrInvalidIdempotencyKey},
+		{"other control character", "a\x1bb", transaction.ErrInvalidIdempotencyKey},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newService(t)
+			a, b := wallet(t, 1000), wallet(t, 500)
+
+			if _, err := svc.InitiateTransfer(context.Background(), transferReq(a, b, 100, tc.key)); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if got := balance(t, a); got != 1000 {
+				t.Errorf("source balance = %d, want 1000", got)
+			}
+			if n := count(t, `SELECT count(*) FROM transactions`); n != 0 {
+				t.Errorf("transfers recorded = %d, want 0", n)
+			}
+		})
+	}
+}
+
+func TestIdempotency_LongestKeyIsAccepted(t *testing.T) {
+	for _, key := range []string{strings.Repeat("k", 255), strings.Repeat("é", 255)} {
+		svc := newService(t)
+		a, b := wallet(t, 1000), wallet(t, 500)
+
+		if _, err := svc.InitiateTransfer(context.Background(), transferReq(a, b, 100, key)); err != nil {
+			t.Errorf("key of %d bytes: %v", len(key), err)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Transfer states: PENDING -> PROCESSED | FAILED
 // ---------------------------------------------------------------------------
@@ -384,6 +436,19 @@ func TestTransferState_RejectedTransferEndsFailed(t *testing.T) {
 	txn := storedTransfer(t, "k1")
 	if txn == nil || txn.Status != "FAILED" || txn.FailureReason == nil || *txn.FailureReason != "INSUFFICIENT_FUNDS" {
 		t.Errorf("stored transfer = %+v, want status FAILED with failure reason INSUFFICIENT_FUNDS", txn)
+	}
+}
+
+func TestTransferState_BalanceLimitEndsFailed(t *testing.T) {
+	svc := newService(t)
+	a, b := wallet(t, 1000), wallet(t, math.MaxInt64)
+
+	if _, err := svc.InitiateTransfer(context.Background(), transferReq(a, b, 1, "k1")); !errors.Is(err, transaction.ErrBalanceLimitExceeded) {
+		t.Fatalf("err = %v, want %v", err, transaction.ErrBalanceLimitExceeded)
+	}
+	txn := storedTransfer(t, "k1")
+	if txn == nil || txn.Status != "FAILED" || txn.FailureReason == nil || *txn.FailureReason != "BALANCE_LIMIT_EXCEEDED" {
+		t.Errorf("stored transfer = %+v, want status FAILED with failure reason BALANCE_LIMIT_EXCEEDED", txn)
 	}
 }
 

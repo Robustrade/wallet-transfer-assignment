@@ -114,6 +114,10 @@ func TestPostTransfers_RejectsInvalidRequests(t *testing.T) {
 		"zero amount":                    transferBody("k", a, b, 0),
 		"negative amount":                transferBody("k", a, b, -100),
 		"same wallet":                    transferBody("k", a, a, 100),
+		"blank idempotency_key":          transferBody("   ", a, b, 100),
+		"idempotency_key too long":       transferBody(strings.Repeat("k", 256), a, b, 100),
+		"NUL in idempotency_key":         fmt.Sprintf(`{"idempotency_key":"a\u0000b","source_account_id":%q,"destination_account_id":%q,"amount":100}`, a, b),
+		"amount above the bigint range":  fmt.Sprintf(`{"idempotency_key":"k","source_account_id":%q,"destination_account_id":%q,"amount":9223372036854775808}`, a, b),
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {

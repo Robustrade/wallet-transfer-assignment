@@ -33,12 +33,16 @@ func TestMakeTransfer_MapsServiceErrorsToStatusCodes(t *testing.T) {
 		want int
 	}{
 		{transaction.ErrMissingIdempotencyKey, http.StatusBadRequest},
+		{transaction.ErrIdempotencyKeyTooLong, http.StatusBadRequest},
+		{transaction.ErrInvalidIdempotencyKey, http.StatusBadRequest},
 		{transaction.ErrInvalidAmount, http.StatusBadRequest},
+		{transaction.ErrAmountTooLarge, http.StatusBadRequest},
 		{transaction.ErrSameAccount, http.StatusBadRequest},
 		{transaction.ErrCurrencyMismatch, http.StatusBadRequest},
 		{transaction.ErrAccountNotFound, http.StatusNotFound},
 		{transaction.ErrAccountNotActive, http.StatusUnprocessableEntity},
 		{transaction.ErrInsufficientFunds, http.StatusUnprocessableEntity},
+		{transaction.ErrBalanceLimitExceeded, http.StatusUnprocessableEntity},
 		{transaction.ErrIdempotencyKeyReused, http.StatusUnprocessableEntity},
 		{transaction.ErrTransferFailed, http.StatusUnprocessableEntity},
 		{fmt.Errorf("lock wallet: %w", transaction.ErrAccountNotFound), http.StatusNotFound},

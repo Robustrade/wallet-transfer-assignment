@@ -29,7 +29,10 @@ func (tr *transferHandler) makeTransfer(ctx *gin.Context) {
 	resp, err := tr.service.InitiateTransfer(ctx.Request.Context(), &req)
 	switch {
 	case errors.Is(err, transaction.ErrMissingIdempotencyKey),
+		errors.Is(err, transaction.ErrIdempotencyKeyTooLong),
+		errors.Is(err, transaction.ErrInvalidIdempotencyKey),
 		errors.Is(err, transaction.ErrInvalidAmount),
+		errors.Is(err, transaction.ErrAmountTooLarge),
 		errors.Is(err, transaction.ErrSameAccount),
 		errors.Is(err, transaction.ErrCurrencyMismatch):
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -39,6 +42,7 @@ func (tr *transferHandler) makeTransfer(ctx *gin.Context) {
 		return
 	case errors.Is(err, transaction.ErrAccountNotActive),
 		errors.Is(err, transaction.ErrInsufficientFunds),
+		errors.Is(err, transaction.ErrBalanceLimitExceeded),
 		errors.Is(err, transaction.ErrIdempotencyKeyReused),
 		errors.Is(err, transaction.ErrTransferFailed):
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
