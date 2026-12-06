@@ -4,6 +4,7 @@
 # make db-reset  drop the database and build it again from migrations and seeds
 # make db-drop   drop the database
 # make test      run the tests (they build their own schemas in wallet_test)
+# make test-report  run the tests with -race and rewrite TEST_REPORT.md with the results
 #
 # Each migration and seed file runs once: its name is recorded in schema_migrations,
 # so restarting the server keeps the data and only applies files added since.
@@ -19,7 +20,7 @@ TEST_DB_NAME ?= wallet_test
 
 PSQL = PGOPTIONS='--client-min-messages=warning' psql -X -q -v ON_ERROR_STOP=1
 
-.PHONY: run migrate seed db-create db-drop db-reset test
+.PHONY: run migrate seed db-create db-drop db-reset test test-report
 
 run: seed
 	DATABASE_URL="$(DATABASE_URL)" go run ./cmd/wallet-transfer-app
@@ -43,6 +44,11 @@ seed: migrate
 test:
 	@$(call create_db,$(TEST_DB_NAME))
 	go test -count=1 ./... # -count=1: the cache does not notice changes to db/migrations
+
+# The report is written even when tests fail; the target then fails too.
+test-report:
+	@$(call create_db,$(TEST_DB_NAME))
+	go run ./cmd/test-report
 
 # create_db creates database $(1) unless it already exists.
 define create_db

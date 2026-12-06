@@ -71,6 +71,7 @@ HTTP/1.1 201 Created
 
 ```
 cmd/wallet-transfer-app/main.go        wiring: config → pool → service → router → http.Server
+cmd/test-report/                       dev tool: runs the tests and writes TEST_REPORT.md (make test-report)
 internal/
   config/                              settings from env, then .env, then defaults
   database/                            creates the single pgx pool
@@ -442,7 +443,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ## 8. Testing
 
-All tests pass with `go test -race -count=1 ./...` against a local Postgres. [TEST_REPORT.md](TEST_REPORT.md) has the latest run: the date and time, the environment, every test and subtest with its result, and any errors found. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22 test functions. Tests added since:
+All tests pass with `go test -race -count=1 ./...` against a local Postgres. [TEST_REPORT.md](TEST_REPORT.md) has the latest run: the date and time, the environment, every test and subtest with its result, and any errors found. `make test-report` reruns the suite and rewrites it. [cmd/test-report](cmd/test-report/main.go) builds it from `go test -json` output. When tests fail, the report is still written with each failure's output, and the target fails. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22 test functions. Tests added since:
 
 - input validation: `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`
 - database invariants ([schema_test.go](internal/wallet/transaction/schema_test.go)): `TestLedger_IsAppendOnlyAfterCommit`, `TestLedger_UnbalancedTransferCannotCommit`, `TestWallet_StatusAndCurrencyMustBeValid`
@@ -475,6 +476,7 @@ Requires Go 1.25+ and a local PostgreSQL. `psql` must be on the `PATH`.
 ```bash
 make run        # create wallet_db if missing, apply new migrations + seed, start on :8080
 make test       # create wallet_test if missing, then go test -count=1 ./...
+make test-report  # the same tests with -race, then rewrite TEST_REPORT.md
 make db-reset   # drop and rebuild wallet_db from migrations + seed
 go test -race -count=1 ./...   # with the race detector (wallet_test must exist)
 ```
