@@ -19,4 +19,12 @@ const (
 	defaultDBMaxConns        = 20
 	defaultDBMinConns        = 2
 	defaultDBMaxConnLifetime = time.Hour
+
+	// Postgres timeouts. A transfer holds its wallets' row locks for milliseconds, so
+	// a wait of seconds means something is stuck. All three are well under
+	// defaultHTTPWriteTimeout, so the database gives up first and the client gets a
+	// clean 503 instead of a dropped connection.
+	defaultDBLockTimeout              = 3 * time.Second  // the longest a statement waits for a lock
+	defaultDBStatementTimeout         = 5 * time.Second  // the longest a statement runs, lock wait included
+	defaultDBIdleInTransactionTimeout = 10 * time.Second // then Postgres ends the session, releasing its locks
 )

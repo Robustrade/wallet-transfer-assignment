@@ -28,6 +28,11 @@ type Config struct {
 	DBMaxConns        int32         // DB_MAX_CONNS
 	DBMinConns        int32         // DB_MIN_CONNS
 	DBMaxConnLifetime time.Duration // DB_MAX_CONN_LIFETIME, e.g. 1h
+
+	// Postgres timeouts on every connection of the pool; 0 turns one off.
+	DBLockTimeout              time.Duration // DB_LOCK_TIMEOUT
+	DBStatementTimeout         time.Duration // DB_STATEMENT_TIMEOUT
+	DBIdleInTransactionTimeout time.Duration // DB_IDLE_IN_TRANSACTION_TIMEOUT
 }
 
 // Load reads envFile into the environment, without overriding variables that are
@@ -81,6 +86,10 @@ func Load(envFile string) (Config, error) {
 		DBMaxConns:        int32Of("DB_MAX_CONNS", defaultDBMaxConns),
 		DBMinConns:        int32Of("DB_MIN_CONNS", defaultDBMinConns),
 		DBMaxConnLifetime: duration("DB_MAX_CONN_LIFETIME", defaultDBMaxConnLifetime),
+
+		DBLockTimeout:              duration("DB_LOCK_TIMEOUT", defaultDBLockTimeout),
+		DBStatementTimeout:         duration("DB_STATEMENT_TIMEOUT", defaultDBStatementTimeout),
+		DBIdleInTransactionTimeout: duration("DB_IDLE_IN_TRANSACTION_TIMEOUT", defaultDBIdleInTransactionTimeout),
 	}
 	return cfg, errors.Join(errs...)
 }

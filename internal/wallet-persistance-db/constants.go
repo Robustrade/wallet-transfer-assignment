@@ -20,8 +20,13 @@ const (
 	EntryTypeCredit = "CREDIT"
 )
 
-// Postgres error code for a unique constraint violation.
-const pgUniqueViolation = "23505"
+// Postgres error codes.
+const (
+	pgUniqueViolation          = "23505"
+	pgLockNotAvailable         = "55P03" // lock_timeout ran out
+	pgQueryCanceled            = "57014" // statement_timeout ran out (or the query was cancelled)
+	pgIdleInTransactionTimeout = "25P03" // idle_in_transaction_session_timeout ended the session
+)
 
 // Column lists for SELECTs, in the order each scan function reads them.
 const (

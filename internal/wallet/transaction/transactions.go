@@ -25,7 +25,19 @@ func NewWalletTransfer(pool *pgxpool.Pool) *WalletTransfer {
 // InitiateTransfer moves the amount between the two accounts. A retry with an
 // idempotency key that was already used gets back the original result, or the
 // original error if that transfer failed.
+//
+// It returns ErrTransferBusy when a database timeout cut the transfer short, for
+// example while it waited for a wallet another transfer had locked. Nothing was
+// saved, so a retry with the same key runs it again.
 func (wt *WalletTransfer) InitiateTransfer(ctx context.Context, req *models.TransferRequest) (*models.TransferResponse, error) {
+	resp, err := wt.initiateTransfer(ctx, req)
+	if walletpersistancedb.IsTimeout(err) {
+		return nil, ErrTransferBusy
+	}
+	return resp, err
+}
+
+func (wt *WalletTransfer) initiateTransfer(ctx context.Context, req *models.TransferRequest) (*models.TransferResponse, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, err
 	}

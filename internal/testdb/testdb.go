@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"wallet-transfer-app/version1/internal/config"
+	"wallet-transfer-app/version1/internal/database"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,6 +36,7 @@ func Open(name string) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 	cfg.ConnConfig.RuntimeParams["search_path"] = name
+	database.SetSessionTimeouts(cfg, settings) // the same timeouts as the app's pool
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

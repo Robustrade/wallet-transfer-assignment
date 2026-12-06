@@ -45,6 +45,7 @@ func TestMakeTransfer_MapsServiceErrorsToStatusCodes(t *testing.T) {
 		{transaction.ErrBalanceLimitExceeded, http.StatusUnprocessableEntity},
 		{transaction.ErrIdempotencyKeyReused, http.StatusUnprocessableEntity},
 		{transaction.ErrTransferFailed, http.StatusUnprocessableEntity},
+		{transaction.ErrTransferBusy, http.StatusServiceUnavailable},
 		{fmt.Errorf("lock wallet: %w", transaction.ErrAccountNotFound), http.StatusNotFound},
 		{errors.New("connection refused"), http.StatusInternalServerError},
 	}
@@ -58,6 +59,21 @@ func TestMakeTransfer_MapsServiceErrorsToStatusCodes(t *testing.T) {
 				t.Errorf("status = %d, want %d; body: %s", rec.Code, tc.want, rec.Body)
 			}
 		})
+	}
+}
+
+// A busy wallet is temporary: the client is told when to retry, and a retry with
+// the same idempotency key is safe.
+func TestMakeTransfer_BusyAsksClientToRetry(t *testing.T) {
+	srv := router.NewRouter(&fakeTransfers{err: transaction.ErrTransferBusy})
+
+	rec := post(t, srv, transferBody("k", uuid.New(), uuid.New(), 100))
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Errorf("Retry-After = %q, want %q", got, "1")
 	}
 }
 

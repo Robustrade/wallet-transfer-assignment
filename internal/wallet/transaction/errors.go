@@ -16,6 +16,7 @@ var (
 	ErrInsufficientFunds     = errors.New("insufficient funds")
 	ErrBalanceLimitExceeded  = errors.New("transfer would take the destination balance over its limit")
 	ErrTransferFailed        = errors.New("transfer failed") // retry of a FAILED transfer stored without a reason
+	ErrTransferBusy          = errors.New("wallet is busy: retry the request with the same idempotency key")
 )
 
 // failureReasons maps each business-rule error to the code a FAILED transfer stores

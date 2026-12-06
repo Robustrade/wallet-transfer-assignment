@@ -62,6 +62,7 @@ HTTP/1.1 201 Created
 | 400 | Malformed JSON, missing field, blank idempotency key, key over 255 characters or containing control characters, zero or negative amount, amount above 9,223,372,036,854,775,807 (the largest `bigint`), account id that is not a UUID, same wallet on both sides, currency mismatch |
 | 404 | Source or destination wallet does not exist |
 | 422 | Wallet not `ACTIVE`, insufficient funds, destination balance would go past the largest `bigint`, idempotency key reused for a different transfer, retry of a failed transfer that has no stored reason |
+| 503 | A database timeout cut the transfer short, for example while waiting for a busy wallet's lock. Nothing was saved. The response has `Retry-After: 1`, and a retry with the same idempotency key is safe. |
 | 500 | Any other error. The client sees only `{"error":"internal error"}`. |
 
 ---
@@ -148,6 +149,12 @@ SELECT … FROM accounts WHERE account_id IN ($1, $2) ORDER BY account_id FOR UP
 - **`FOR UPDATE`** serialises every transfer that touches a given wallet. The balance check and the balance write happen under the same lock, so there is no read-then-write race and no double spending.
 - **One statement, ordered by `account_id`.** Both locks are always taken in the same global order. An A→B and a B→A transfer running at the same time therefore cannot deadlock (`TestConcurrency_OppositeDirectionTransfersDoNotDeadlock`).
 - **Isolation level stays at the default, `READ COMMITTED`.** `FOR UPDATE` always sees the latest committed row, so a stricter level is not needed. Serialization failures, and the retry loop they would require, are avoided.
+- **Waits are bounded.** Every pooled connection gets three Postgres timeouts ([database.SetSessionTimeouts](internal/database/postgres.go)):
+  - `lock_timeout` (3s) caps the wait for a wallet's lock.
+  - `statement_timeout` (5s) caps any single statement.
+  - `idle_in_transaction_session_timeout` (10s) makes Postgres end a session that stalls while holding locks, which frees the wallet for everyone else.
+
+  A transfer cut short this way rolls back with nothing saved, not even its idempotency key. The service returns `ErrTransferBusy` (503, `Retry-After: 1`), and a retry with the same key runs it again from the start. All three timeouts are well under the 30s HTTP write timeout, so the database gives up first and the client gets a clean error instead of a dropped connection.
 
 **Alternatives considered:**
 
@@ -314,6 +321,9 @@ erDiagram
 |---|---|---|
 | Two debits of the same wallet at once | `FOR UPDATE` on the source row. The second waits, then sees the reduced balance. | `NoDoubleSpending`: 50 × 100 from 1000 gives exactly 10 successes and a balance of 0 |
 | A→B and B→A at once | Locks are taken in `account_id` order, so there is no deadlock. | `OppositeDirectionTransfersDoNotDeadlock` |
+| A wallet's lock is held too long | `lock_timeout` ends the wait. 503, nothing saved, and a retry with the same key succeeds once the lock is free. | `TestTimeout_LockWaitIsCutShortAndRetrySucceeds` |
+| A statement runs too long | `statement_timeout` cancels it, and the whole transfer rolls back. | `TestTimeout_SlowStatementIsCancelledAndRetrySucceeds` |
+| A transaction holding a lock stalls | `idle_in_transaction_session_timeout`: Postgres ends that session and releases its locks. | `TestTimeout_StalledTransactionReleasesItsLocks` |
 | Many random transfers among many wallets | Locking plus atomic commit. Afterwards, debits equal credits, every balance equals its starting balance plus the ledger, and total money is unchanged. | `StaysConsistentUnderConcurrentRandomTransfers` (200 transfers) |
 
 ---
@@ -322,7 +332,7 @@ erDiagram
 
 | Decision | Benefit | Cost |
 |---|---|---|
-| Pessimistic `FOR UPDATE` locks | Simple, correct, no retry loop, no serialization failures | A hot wallet serialises all its transfers. Each waiter holds a pool connection (max 20 by default). There is no `lock_timeout`, so waits are unbounded. |
+| Pessimistic `FOR UPDATE` locks | Simple, correct, no retry loop, no serialization failures | A hot wallet serialises all its transfers. Each waiter holds a pool connection (max 20 by default). Waits are capped by `lock_timeout` (3s), so under heavy contention some clients get 503 and must retry. |
 | Stored balance, not derived | Balance check is one row read, and the time under lock stays short | Two sources of truth. `balance = opening + Σledger` is checked by tests, not by the database. |
 | Idempotency key on `transactions` (no separate table) | Key and effect commit in the same row, with nothing to reconcile | Key-reuse detection compares only source, destination and amount, not a full request hash. The key is global, not per customer, so two clients choosing the same key collide. |
 | Claim the key *after* locking the accounts | One transaction holds both locks and the claim. An unknown wallet leaves no record. | Concurrent duplicates queue on the account locks before they discover the duplicate. Unknown-wallet requests are not deduplicated. |
@@ -348,11 +358,11 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 | 2. Wallet balances correct under concurrency | ✅ Met | Opening balances are not in the ledger (7.3). |
 | 3. Double-entry ledger, always balances | ✅ Met | The ledger is append-only (0005). Nothing in the database ties `balance` to the ledger (7.3). |
 | 4. `PENDING → PROCESSED / FAILED`, safe under retries | ✅ Met | None. The database enforces the transitions. |
-| 5. Concurrency safety, strategy justified | ✅ Met | No lock or statement timeouts (7.5). |
+| 5. Concurrency safety, strategy justified | ✅ Met | None. Lock waits and statements are bounded by Postgres timeouts. |
 | 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. There are no indexes for a transfer-history query (7.3). |
 | Architecture: handler / service / repository / **domain models** | ⚠️ Partial | No real domain layer. The service depends on a concrete pool (7.6). |
 | Idempotency: storage, detection, original result, no duplicate side effects | ✅ Met | Keys are not scoped per client. The edge-case inputs that returned 500 are fixed (7.4). |
-| Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | No database lock or statement timeouts. Transient errors such as deadlock or serialization failure are not retried and surface as 500 (7.5). |
+| Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | Deadlock and serialization errors are not mapped and surface as 500. Waiting for a free pool connection is not bounded (7.5). |
 | Testing: execution, idempotency, ledger, failures, concurrency | ✅ Met | Small gaps in edge-case coverage (7.7). |
 | Documentation-first workflow | ⚠️ Partial | Before this document there was no design note or solution README (7.8). |
 | Submission: PR with schema, idempotency, concurrency, trade-offs | ⚠️ Pending | The branch has one commit, `Solution`. The PR description still has to be written; sections 3 to 6 above can be used for it (7.8). |
@@ -391,8 +401,8 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ### 7.5 Operational robustness
 
-- **No database timeouts.** Postgres has no `lock_timeout` or `statement_timeout`. A request waiting on a hot wallet's lock waits indefinitely and holds a pool connection while it does. The HTTP server timeouts are now set (`HTTP_*_TIMEOUT`), but the write timeout only drops the response; it does not stop the database work behind it.
-- **No retry of transient database errors.** Deadlocks are prevented by lock ordering, but a deadlock (`40P01`), a serialization failure (`40001`) or a connection reset still surfaces as a 500. The client must retry. That is safe because of idempotency, but it is not automatic.
+- **Waiting for a pool connection is not bounded.** Database lock waits and statements are now capped by `DB_*_TIMEOUT` (D2). However, when all pool connections are in use (20 by default), a new request waits for one, limited only by its request context. A deadline on `pool.Begin` would bound this.
+- **Some transient database errors surface as 500.** Timeouts now return 503 with `Retry-After`. A deadlock (`40P01`), which lock ordering prevents, a serialization failure (`40001`) or a connection reset still returns a generic 500. A retry is safe because of idempotency, but the client is not told to retry. None of these is retried inside the service; that is deliberate, because a server-side retry would keep the wallet contended longer.
 - **The default `DATABASE_URL` in [constants.go](internal/config/constants.go) contains a local username**, so the default is tied to one developer's machine.
 - **CI is not set up for this project.** [ci.yml](.github/workflows/ci.yml) pins Go 1.24, while `go.mod` requires 1.25. It does not start a Postgres service, which every test package needs. The `LINT_CMD`, `FORMAT_CHECK_CMD` and `TEST_CMD` variables are not defined in the repo.
 
@@ -436,7 +446,9 @@ All tests pass with `go test -race -count=1 ./...` against a local Postgres. [tr
 
 - input validation: `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`
 - database invariants ([schema_test.go](internal/wallet/transaction/schema_test.go)): `TestLedger_IsAppendOnlyAfterCommit`, `TestLedger_UnbalancedTransferCannotCommit`, `TestWallet_StatusAndCurrencyMustBeValid`
-- settings ([config_test.go](internal/config/config_test.go)): HTTP timeout defaults, environment values and invalid values
+- settings ([config_test.go](internal/config/config_test.go)): HTTP and database timeout defaults, environment values and invalid values
+- database timeouts ([timeouts_test.go](internal/wallet/transaction/timeouts_test.go), [postgres_test.go](internal/database/postgres_test.go), [errors_test.go](internal/wallet-persistance-db/errors_test.go)): a busy wallet's lock wait, a slow statement and a stalled lock holder; that the app's pool really sets the three timeouts; and which Postgres errors count as timeouts
+- `TestMakeTransfer_BusyAsksClientToRetry`: 503 with `Retry-After: 1`
 
 | Suite | Runs against | Focus |
 |---|---|---|
@@ -479,6 +491,8 @@ Settings come from the environment, then `.env`, then defaults. [.env.example](.
 | `HTTP_WRITE_TIMEOUT` / `HTTP_IDLE_TIMEOUT` | `30s` / `60s` |
 | `DB_MAX_CONNS` / `DB_MIN_CONNS` | `20` / `2` |
 | `DB_MAX_CONN_LIFETIME` | `1h` |
+| `DB_LOCK_TIMEOUT` / `DB_STATEMENT_TIMEOUT` | `3s` / `5s` |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT` | `10s` |
 
 Example against the seed data (customer 1 pays customer 2 Rs 100):
 

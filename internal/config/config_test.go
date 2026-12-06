@@ -59,3 +59,35 @@ func TestLoad_InvalidHTTPTimeoutIsAnError(t *testing.T) {
 		t.Error("load succeeded, want an error for HTTP_WRITE_TIMEOUT")
 	}
 }
+
+func TestLoad_DBTimeoutsHaveDefaults(t *testing.T) {
+	for _, name := range []string{"DB_LOCK_TIMEOUT", "DB_STATEMENT_TIMEOUT", "DB_IDLE_IN_TRANSACTION_TIMEOUT"} {
+		t.Setenv(name, "")
+	}
+
+	cfg, err := config.Load(noEnvFile(t))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := [3]time.Duration{3 * time.Second, 5 * time.Second, 10 * time.Second}
+	got := [3]time.Duration{cfg.DBLockTimeout, cfg.DBStatementTimeout, cfg.DBIdleInTransactionTimeout}
+	if got != want {
+		t.Errorf("timeouts (lock, statement, idle in transaction) = %v, want %v", got, want)
+	}
+}
+
+func TestLoad_DBTimeoutsFromEnvironment(t *testing.T) {
+	t.Setenv("DB_LOCK_TIMEOUT", "250ms")
+	t.Setenv("DB_STATEMENT_TIMEOUT", "2s")
+	t.Setenv("DB_IDLE_IN_TRANSACTION_TIMEOUT", "1m")
+
+	cfg, err := config.Load(noEnvFile(t))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := [3]time.Duration{250 * time.Millisecond, 2 * time.Second, time.Minute}
+	got := [3]time.Duration{cfg.DBLockTimeout, cfg.DBStatementTimeout, cfg.DBIdleInTransactionTimeout}
+	if got != want {
+		t.Errorf("timeouts (lock, statement, idle in transaction) = %v, want %v", got, want)
+	}
+}

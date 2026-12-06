@@ -47,6 +47,10 @@ func (tr *transferHandler) makeTransfer(ctx *gin.Context) {
 		errors.Is(err, transaction.ErrTransferFailed):
 		ctx.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
+	case errors.Is(err, transaction.ErrTransferBusy):
+		ctx.Header("Retry-After", retryAfterSeconds)
+		ctx.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		return
 	}
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
