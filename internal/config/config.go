@@ -15,10 +15,16 @@ import (
 // Config is the app's runtime settings. Each one comes from the environment if
 // set there, else from the .env file, else from its default in constants.go.
 type Config struct {
-	DatabaseURL       string        // DATABASE_URL
-	TestDatabaseURL   string        // TEST_DATABASE_URL
-	ServerAddr        string        // SERVER_ADDR
-	ShutdownTimeout   time.Duration // SHUTDOWN_TIMEOUT, e.g. 10s
+	DatabaseURL     string        // DATABASE_URL
+	TestDatabaseURL string        // TEST_DATABASE_URL
+	ServerAddr      string        // SERVER_ADDR
+	ShutdownTimeout time.Duration // SHUTDOWN_TIMEOUT, e.g. 10s
+
+	HTTPReadHeaderTimeout time.Duration // HTTP_READ_HEADER_TIMEOUT
+	HTTPReadTimeout       time.Duration // HTTP_READ_TIMEOUT
+	HTTPWriteTimeout      time.Duration // HTTP_WRITE_TIMEOUT
+	HTTPIdleTimeout       time.Duration // HTTP_IDLE_TIMEOUT
+
 	DBMaxConns        int32         // DB_MAX_CONNS
 	DBMinConns        int32         // DB_MIN_CONNS
 	DBMaxConnLifetime time.Duration // DB_MAX_CONN_LIFETIME, e.g. 1h
@@ -62,10 +68,16 @@ func Load(envFile string) (Config, error) {
 	}
 
 	cfg := Config{
-		DatabaseURL:       str("DATABASE_URL", defaultDatabaseURL),
-		TestDatabaseURL:   str("TEST_DATABASE_URL", defaultTestDatabaseURL),
-		ServerAddr:        str("SERVER_ADDR", defaultServerAddr),
-		ShutdownTimeout:   duration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+		DatabaseURL:     str("DATABASE_URL", defaultDatabaseURL),
+		TestDatabaseURL: str("TEST_DATABASE_URL", defaultTestDatabaseURL),
+		ServerAddr:      str("SERVER_ADDR", defaultServerAddr),
+		ShutdownTimeout: duration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+
+		HTTPReadHeaderTimeout: duration("HTTP_READ_HEADER_TIMEOUT", defaultHTTPReadHeaderTimeout),
+		HTTPReadTimeout:       duration("HTTP_READ_TIMEOUT", defaultHTTPReadTimeout),
+		HTTPWriteTimeout:      duration("HTTP_WRITE_TIMEOUT", defaultHTTPWriteTimeout),
+		HTTPIdleTimeout:       duration("HTTP_IDLE_TIMEOUT", defaultHTTPIdleTimeout),
+
 		DBMaxConns:        int32Of("DB_MAX_CONNS", defaultDBMaxConns),
 		DBMinConns:        int32Of("DB_MIN_CONNS", defaultDBMinConns),
 		DBMaxConnLifetime: duration("DB_MAX_CONN_LIFETIME", defaultDBMaxConnLifetime),

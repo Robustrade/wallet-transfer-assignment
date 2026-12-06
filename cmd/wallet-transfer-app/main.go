@@ -32,9 +32,16 @@ func main() {
 
 	// Did not want to inject the pool into router then router to next layer,
 	// so created a new service layer to handle the business logic and injected the pool into it
+	//
+	// A request cut off by HTTPWriteTimeout may still complete its transfer: the
+	// client retries with the same idempotency key and gets the original result.
 	srv := &http.Server{
-		Addr:    cfg.ServerAddr,
-		Handler: router.NewRouter(transaction.NewWalletTransfer(pool)),
+		Addr:              cfg.ServerAddr,
+		Handler:           router.NewRouter(transaction.NewWalletTransfer(pool)),
+		ReadHeaderTimeout: cfg.HTTPReadHeaderTimeout,
+		ReadTimeout:       cfg.HTTPReadTimeout,
+		WriteTimeout:      cfg.HTTPWriteTimeout,
+		IdleTimeout:       cfg.HTTPIdleTimeout,
 	}
 
 	go func() {

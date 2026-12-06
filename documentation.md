@@ -194,6 +194,7 @@ State-machine rules, immutability and the double-entry shape are enforced by tri
 - One `pgxpool.Pool` is created in `main.go` and passed down through constructors. The router receives a `TransferService` interface and never sees the pool.
 - Settings are read from the environment, then `.env`, then built-in defaults ([internal/config](internal/config/config.go)). The `Makefile` reads the same `.env`.
 - The server shuts down gracefully on SIGINT or SIGTERM, with a configurable timeout.
+- The HTTP server has read-header, read, write and idle timeouts, all configurable. A slow or stalled client therefore cannot hold a connection open indefinitely. A request cut off by the write timeout may still complete its transfer, and the client's retry with the same key returns the original result.
 
 ### D9. Migrations as ordered SQL files
 
@@ -351,7 +352,7 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 | 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. There are no indexes for a transfer-history query (7.3). |
 | Architecture: handler / service / repository / **domain models** | ⚠️ Partial | No real domain layer. The service depends on a concrete pool (7.6). |
 | Idempotency: storage, detection, original result, no duplicate side effects | ✅ Met | Keys are not scoped per client. The edge-case inputs that returned 500 are fixed (7.4). |
-| Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | No timeouts. Transient errors such as deadlock or serialization failure are not retried and surface as 500 (7.5). |
+| Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | No database lock or statement timeouts. Transient errors such as deadlock or serialization failure are not retried and surface as 500 (7.5). |
 | Testing: execution, idempotency, ledger, failures, concurrency | ✅ Met | Small gaps in edge-case coverage (7.7). |
 | Documentation-first workflow | ⚠️ Partial | Before this document there was no design note or solution README. There is no `.env.example` (7.8). |
 | Submission: PR with schema, idempotency, concurrency, trade-offs | ⚠️ Pending | The branch has one commit, `Solution`. The PR description still has to be written; sections 3 to 6 above can be used for it (7.8). |
@@ -390,7 +391,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ### 7.5 Operational robustness
 
-- **No timeouts.** `http.Server` sets no `ReadHeaderTimeout`, `ReadTimeout` or `WriteTimeout`, which leaves the server open to slow-client attacks. Postgres has no `lock_timeout` or `statement_timeout`. A request waiting on a hot wallet's lock waits indefinitely and holds a pool connection while it does.
+- **No database timeouts.** Postgres has no `lock_timeout` or `statement_timeout`. A request waiting on a hot wallet's lock waits indefinitely and holds a pool connection while it does. The HTTP server timeouts are now set (`HTTP_*_TIMEOUT`), but the write timeout only drops the response; it does not stop the database work behind it.
 - **No retry of transient database errors.** Deadlocks are prevented by lock ordering, but a deadlock (`40P01`), a serialization failure (`40001`) or a connection reset still surfaces as a 500. The client must retry. That is safe because of idempotency, but it is not automatic.
 - **The default `DATABASE_URL` in [constants.go](internal/config/constants.go) contains a local username**, so the default is tied to one developer's machine.
 - **CI is not set up for this project.** [ci.yml](.github/workflows/ci.yml) pins Go 1.24, while `go.mod` requires 1.25. It does not start a Postgres service, which every test package needs. The `LINT_CMD`, `FORMAT_CHECK_CMD` and `TEST_CMD` variables are not defined in the repo.
@@ -433,7 +434,11 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ## 8. Testing
 
-There are 27 test functions with table-driven subtests. All pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22. The five added since are `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`, `TestLedger_IsAppendOnlyAfterCommit` and `TestWallet_StatusAndCurrencyMustBeValid`.
+All tests pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22 test functions. Tests added since:
+
+- input validation: `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`
+- database invariants ([schema_test.go](internal/wallet/transaction/schema_test.go)): `TestLedger_IsAppendOnlyAfterCommit`, `TestWallet_StatusAndCurrencyMustBeValid`
+- settings ([config_test.go](internal/config/config_test.go)): HTTP timeout defaults, environment values and invalid values
 
 | Suite | Runs against | Focus |
 |---|---|---|
@@ -472,6 +477,8 @@ Settings come from the environment, then `.env`, then defaults:
 | `TEST_DATABASE_URL` | `postgres://localhost:5432/wallet_test?sslmode=disable` |
 | `SERVER_ADDR` | `:8080` |
 | `SHUTDOWN_TIMEOUT` | `10s` |
+| `HTTP_READ_HEADER_TIMEOUT` / `HTTP_READ_TIMEOUT` | `5s` / `10s` |
+| `HTTP_WRITE_TIMEOUT` / `HTTP_IDLE_TIMEOUT` | `30s` / `60s` |
 | `DB_MAX_CONNS` / `DB_MIN_CONNS` | `20` / `2` |
 | `DB_MAX_CONN_LIFETIME` | `1h` |
 
