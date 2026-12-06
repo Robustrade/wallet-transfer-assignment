@@ -207,7 +207,7 @@ The service and HTTP tests run against Postgres instead of mocks. The properties
 
 ## 4. Schema decisions
 
-The schema is in [0001_init.sql](db/migrations/0001_init.sql), with changes in [0002](db/migrations/0002_no_committed_pending_transfers.sql), [0003](db/migrations/0003_transaction_failure_reason.sql), [0004](db/migrations/0004_balance_limit_failure_reason.sql), [0005](db/migrations/0005_ledger_append_only.sql) and [0006](db/migrations/0006_account_status_currency_checks.sql).
+The schema is in [0001_init.sql](db/migrations/0001_init.sql), with changes in [0002](db/migrations/0002_no_committed_pending_transfers.sql), [0003](db/migrations/0003_transaction_failure_reason.sql), [0004](db/migrations/0004_balance_limit_failure_reason.sql), [0005](db/migrations/0005_ledger_append_only.sql), [0006](db/migrations/0006_account_status_currency_checks.sql) and [0007](db/migrations/0007_ledger_entries_account_index.sql).
 
 ```mermaid
 erDiagram
@@ -269,7 +269,9 @@ erDiagram
 
 - `entry_type CHECK IN ('DEBIT','CREDIT')`, `amount CHECK (> 0)`, `currency`, and foreign keys to the header and the wallet.
 - Amounts are always positive, and the direction is given by `entry_type`. Signed amounts were not used, so a sign error cannot turn a debit into a credit.
-- Index: `ledger_entries(ledger_transaction_id)`, used by the commit-time ledger check and by `ListEntriesByLedgerTransactionID`.
+- Indexes:
+  - `ledger_entries(ledger_transaction_id)`, used by the commit-time ledger check and by `ListEntriesByLedgerTransactionID`.
+  - `ledger_entries(account_id, created_at DESC)` (0007), used by a wallet's history (`ListEntriesByAccountID`). It matches both the filter and the newest-first order, so the latest entries are read straight from the index with no sort. It also serves the `account_id` foreign key.
 
 **`idempotency_keys`.** Designed for a more general approach: a key per customer, a `request_hash` and a saved `response_status` and `response_body`. It is in the schema and the seed data, but the service does not read or write it. The unique key on `transactions` is what gives the guarantee.
 
@@ -346,7 +348,7 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 | 3. Double-entry ledger, always balances | ✅ Met | The ledger is append-only (0005). Nothing in the database ties `balance` to the ledger (7.3). |
 | 4. `PENDING → PROCESSED / FAILED`, safe under retries | ✅ Met | None. The database enforces the transitions. |
 | 5. Concurrency safety, strategy justified | ✅ Met | No lock or statement timeouts (7.5). |
-| 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. The `ledger_entries(account_id)` index is missing (7.3). |
+| 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. There are no indexes for a transfer-history query (7.3). |
 | Architecture: handler / service / repository / **domain models** | ⚠️ Partial | No real domain layer. The service depends on a concrete pool (7.6). |
 | Idempotency: storage, detection, original result, no duplicate side effects | ✅ Met | Keys are not scoped per client. The edge-case inputs that returned 500 are fixed (7.4). |
 | Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | No timeouts. Transient errors such as deadlock or serialization failure are not retried and surface as 500 (7.5). |
@@ -368,9 +370,7 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 
 - **Nothing in the database ties `accounts.balance` to the ledger.** `UPDATE accounts SET balance = …` succeeds without any ledger entry. The test helper `setBalance` does exactly this. The invariant `balance = opening + credits − debits` is checked only in tests.
 - **Opening balances are not in the ledger.** Wallets are created with a balance directly (seed data: Rs 50,000 each), with no funding entry. Balances therefore cannot be rebuilt from the ledger alone, and there is no top-up or deposit flow that goes through it.
-- **Missing indexes:**
-  - `ledger_entries(account_id)`: `ListEntriesByAccountID` (wallet history) scans the whole table.
-  - `transactions(source_account_id)` and `transactions(destination_account_id)`: needed for a transfer-history API, and for checking foreign keys when an account is deleted.
+- **Missing indexes:** `transactions(source_account_id)` and `transactions(destination_account_id)`. They are needed for a transfer-history API, and for checking foreign keys when an account is deleted. The wallet ledger history index was added in 0007.
 - **`idempotency_keys` is unused.** It is seeded with `response_status = 200`, which does not match the API (201). Either remove it or use it (per-customer keys and a full request hash).
 - **No per-client key scope.** `transactions.idempotency_key` is globally unique. Two clients that pick the same key collide, and the second gets `ErrIdempotencyKeyReused` or, worse, the first client's result if the request bodies happen to match. There is no authentication to scope keys by.
 
@@ -424,7 +424,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 | Enhancement | Status |
 |---|---|
 | Wallet balance API (`GET /wallets/{id}`) | Not implemented. `AccountStore.GetByID` already exists. |
-| Transfer history API | Not implemented. `ListEntriesByAccountID` exists but needs the `ledger_entries(account_id)` index. |
+| Transfer history API | Not implemented. `ListEntriesByAccountID` exists, and 0007 indexes it. |
 | Observability / logging | Gin's default request logger only. There is no structured logging, request id, or log line for business failures. |
 | Metrics | None, for example transfer outcome counts, lock-wait latency, or pool saturation. |
 | Retry-safe workflows | Idempotency makes client retries safe. There is no server-side retry of transient database errors. |
