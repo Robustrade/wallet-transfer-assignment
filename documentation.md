@@ -406,7 +406,10 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 ### 7.7 Testing
 
 - With no database, every test in `internal/router` fails, the fake-service handler tests included, because `TestMain` exits. This is deliberate: a missing database is reported, never skipped. An unused skip path, which assumed the database was optional, was removed.
-- There is no direct test of the trigger invariants: inserting a transfer that is not `PENDING`, deleting a transfer, committing `PENDING`, or a `PROCESSED` transfer with a wrong ledger. `FinalStatesCannotChange` covers the state-machine part, and `TestLedger_IsAppendOnlyAfterCommit` covers the ledger guard (0005).
+- Some trigger invariants have no direct test: inserting a transfer that is not `PENDING`, deleting a transfer, and committing `PENDING`. The others are covered:
+  - `FinalStatesCannotChange` covers the state machine.
+  - `TestLedger_IsAppendOnlyAfterCommit` covers the ledger guard (0005).
+  - `TestLedger_UnbalancedTransferCannotCommit` covers the commit-time ledger check (`transactions_check_ledger`). It tries 11 unbalanced ledgers: mismatched legs, legs that match each other but not the transfer, a missing leg, an extra leg, the wrong wallets, the wrong currency, and a `FAILED` transfer with a ledger. Each must be rejected with SQLSTATE 23514. With the trigger removed, all 11 commit and the test fails.
 - There are no repository-level tests and no unit tests of the service against fakes.
 
 ### 7.8 Process and submission
@@ -432,7 +435,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 All tests pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22 test functions. Tests added since:
 
 - input validation: `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`
-- database invariants ([schema_test.go](internal/wallet/transaction/schema_test.go)): `TestLedger_IsAppendOnlyAfterCommit`, `TestWallet_StatusAndCurrencyMustBeValid`
+- database invariants ([schema_test.go](internal/wallet/transaction/schema_test.go)): `TestLedger_IsAppendOnlyAfterCommit`, `TestLedger_UnbalancedTransferCannotCommit`, `TestWallet_StatusAndCurrencyMustBeValid`
 - settings ([config_test.go](internal/config/config_test.go)): HTTP timeout defaults, environment values and invalid values
 
 | Suite | Runs against | Focus |
