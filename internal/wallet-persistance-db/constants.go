@@ -1,6 +1,6 @@
 package walletpersistancedb
 
-// Values of accounts.status.
+// Values of accounts.status, as db/migrations/0006 allows them.
 const (
 	AccountStatusActive = "ACTIVE"
 	AccountStatusFrozen = "FROZEN"

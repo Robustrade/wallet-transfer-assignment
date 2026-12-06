@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"wallet-transfer-app/version1/internal/testdb"
 	"wallet-transfer-app/version1/internal/wallet/transaction"
 
 	"github.com/google/uuid"
@@ -59,4 +60,43 @@ func TestLedger_IsAppendOnlyAfterCommit(t *testing.T) {
 		t.Errorf("ledger entries = %d, want the transfer's 2", n)
 	}
 	requireLedgerConsistent(t, map[uuid.UUID]uint64{a: 1000, b: 500})
+}
+
+// A wallet's status must be one the service knows, and its currency an ISO-4217
+// code, whether the wallet is created or changed later.
+func TestWallet_StatusAndCurrencyMustBeValid(t *testing.T) {
+	testdb.Reset(t, pool)
+	ctx := context.Background()
+
+	for _, status := range []string{"ACTIVE", "FROZEN", "CLOSED"} {
+		testdb.NewWallet(t, pool, 0, "INR", status) // fails the test if rejected
+	}
+
+	invalid := map[string]struct{ status, currency string }{
+		"unknown status":          {"SUSPENDED", "INR"},
+		"lower-case status":       {"active", "INR"},
+		"lower-case currency":     {"ACTIVE", "inr"},
+		"currency with a digit":   {"ACTIVE", "IN1"},
+		"currency of two letters": {"ACTIVE", "IN"},
+	}
+	for name, w := range invalid {
+		t.Run("create with "+name, func(t *testing.T) {
+			// A customer of its own: one customer can have only one wallet per currency.
+			customerID := uuid.New()
+			if _, err := pool.Exec(ctx, `INSERT INTO customers (customer_id, name) VALUES ($1, 'test customer')`, customerID); err != nil {
+				t.Fatalf("create customer: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO accounts (account_id, customer_id, currency, status) VALUES ($1, $2, $3, $4)`,
+				uuid.New(), customerID, w.currency, w.status); err == nil {
+				t.Error("allowed, want an error")
+			}
+		})
+	}
+
+	t.Run("change to an unknown status", func(t *testing.T) {
+		id := wallet(t, 0)
+		if _, err := pool.Exec(ctx, `UPDATE accounts SET status = 'SUSPENDED' WHERE account_id = $1`, id); err == nil {
+			t.Error("allowed, want an error")
+		}
+	})
 }

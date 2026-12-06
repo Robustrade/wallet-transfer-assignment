@@ -207,7 +207,7 @@ The service and HTTP tests run against Postgres instead of mocks. The properties
 
 ## 4. Schema decisions
 
-The schema is in [0001_init.sql](db/migrations/0001_init.sql), with changes in [0002](db/migrations/0002_no_committed_pending_transfers.sql), [0003](db/migrations/0003_transaction_failure_reason.sql), [0004](db/migrations/0004_balance_limit_failure_reason.sql) and [0005](db/migrations/0005_ledger_append_only.sql).
+The schema is in [0001_init.sql](db/migrations/0001_init.sql), with changes in [0002](db/migrations/0002_no_committed_pending_transfers.sql), [0003](db/migrations/0003_transaction_failure_reason.sql), [0004](db/migrations/0004_balance_limit_failure_reason.sql), [0005](db/migrations/0005_ledger_append_only.sql) and [0006](db/migrations/0006_account_status_currency_checks.sql).
 
 ```mermaid
 erDiagram
@@ -241,8 +241,8 @@ erDiagram
 |---|---|
 | `account_id uuid PK` | UUIDs, not sequential ids: they don't leak volume and can be generated in the application. |
 | `balance bigint NOT NULL DEFAULT 0 CHECK (balance >= 0)` | Integer minor units, so no floating-point rounding. The `CHECK` is a database backstop against overdraft. |
-| `currency char(3)` | Each wallet has one currency. |
-| `status varchar(20) DEFAULT 'ACTIVE'` | `ACTIVE`, `FROZEN` or `CLOSED`. These values are listed only in Go constants (see 7.3). |
+| `currency char(3) CHECK (currency ~ '^[A-Z]{3}$')` | Each wallet has one currency, in ISO-4217 format. The check was added in 0006. |
+| `status varchar(20) DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','FROZEN','CLOSED'))` | Only `ACTIVE` wallets can send or receive. The check was added in 0006. Before it, any string could be stored. |
 | `UNIQUE (customer_id, currency)` | One wallet per customer per currency. |
 | `UNIQUE (account_id, currency)` | Redundant as a key, but needed as the target of the composite foreign key from `transactions`. |
 
@@ -346,7 +346,7 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 | 3. Double-entry ledger, always balances | ✅ Met | The ledger is append-only (0005). Nothing in the database ties `balance` to the ledger (7.3). |
 | 4. `PENDING → PROCESSED / FAILED`, safe under retries | ✅ Met | None. The database enforces the transitions. |
 | 5. Concurrency safety, strategy justified | ✅ Met | No lock or statement timeouts (7.5). |
-| 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. `accounts.status` has no `CHECK`. The `ledger_entries(account_id)` index is missing (7.3). |
+| 6. PostgreSQL persistence, suggested tables | ✅ Met | `idempotency_keys` exists but is unused. The `ledger_entries(account_id)` index is missing (7.3). |
 | Architecture: handler / service / repository / **domain models** | ⚠️ Partial | No real domain layer. The service depends on a concrete pool (7.6). |
 | Idempotency: storage, detection, original result, no duplicate side effects | ✅ Met | Keys are not scoped per client. The edge-case inputs that returned 500 are fixed (7.4). |
 | Distributed-system thinking: retries, network failures, partial execution | ✅ Mostly met | No timeouts. Transient errors such as deadlock or serialization failure are not retried and surface as 500 (7.5). |
@@ -368,7 +368,6 @@ Each gap was checked against the code. Items marked **(verified)** were reproduc
 
 - **Nothing in the database ties `accounts.balance` to the ledger.** `UPDATE accounts SET balance = …` succeeds without any ledger entry. The test helper `setBalance` does exactly this. The invariant `balance = opening + credits − debits` is checked only in tests.
 - **Opening balances are not in the ledger.** Wallets are created with a balance directly (seed data: Rs 50,000 each), with no funding entry. Balances therefore cannot be rebuilt from the ledger alone, and there is no top-up or deposit flow that goes through it.
-- **`accounts.status` has no `CHECK` constraint.** `ACTIVE`, `FROZEN` and `CLOSED` exist only as Go constants, so any string can be stored. `accounts.currency` also lacks the `^[A-Z]{3}$` check that `transactions.currency` has.
 - **Missing indexes:**
   - `ledger_entries(account_id)`: `ListEntriesByAccountID` (wallet history) scans the whole table.
   - `transactions(source_account_id)` and `transactions(destination_account_id)`: needed for a transfer-history API, and for checking foreign keys when an account is deleted.
@@ -434,7 +433,7 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 ## 8. Testing
 
-There are 26 test functions with table-driven subtests. All pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22. The four added since are `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed` and `TestLedger_IsAppendOnlyAfterCommit`.
+There are 27 test functions with table-driven subtests. All pass with `go test -race -count=1 ./...` against a local Postgres. [transcripts/SUMMARY.md §4](transcripts/SUMMARY.md) has a breakdown of the original 22. The five added since are `TestIdempotency_InvalidKeyIsRejected`, `TestIdempotency_LongestKeyIsAccepted`, `TestTransferState_BalanceLimitEndsFailed`, `TestLedger_IsAppendOnlyAfterCommit` and `TestWallet_StatusAndCurrencyMustBeValid`.
 
 | Suite | Runs against | Focus |
 |---|---|---|
