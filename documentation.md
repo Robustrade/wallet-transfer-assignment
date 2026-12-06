@@ -400,16 +400,12 @@ The request checks live in the service (`validateRequest` in [transactions.go](i
 
 - **The domain model layer is thin.** The brief asks for "domain models: entities, state transitions, validation rules". [internal/models](internal/models/models.go) holds only transport DTOs. Entities are the persistence structs in `wallet-persistance-db`. State transitions live in SQL (`WHERE status = 'PENDING'`) and triggers. Business rules are in the service (`checkTransfer`). There is no `Transfer` type with transition methods such as `MarkProcessed()` or `MarkFailed(reason)`.
 - **The service depends on `*pgxpool.Pool` directly**, not on an interface for "begin a transaction and give me a Store". As a result the service cannot be unit-tested without Postgres.
-- **Dead code:**
-  - `internal/wallet/account` (a `WalletAccount` struct and an empty `GetCustomerAccount()` that nothing imports).
-  - `models.Idempotency` and `models.WalletCustomer`.
-  - Empty placeholder comments at the end of `models.go`.
-  - Store methods that nothing calls, in the service or the tests: `Accounts.Create`, `Accounts.GetByID`, `Accounts.UpdateStatus`, `ListByCustomerID`, `Transactions.GetByID`, `GetLedgerTransactionByTransactionID`, `ListEntriesByLedgerTransactionID` and `ListEntriesByAccountID`.
+- **Unused store methods, kept on purpose:** `Accounts.Create`, `Accounts.GetByID`, `Accounts.UpdateStatus`, `ListByCustomerID`, `Transactions.GetByID`, `GetLedgerTransactionByTransactionID`, `ListEntriesByLedgerTransactionID` and `ListEntriesByAccountID`. Nothing calls them yet. They are the read API that the optional balance and history endpoints would use, and 0007 indexes `ListEntriesByAccountID`. They have no tests. The real dead code is gone: the `internal/wallet/account` stub, `models.Idempotency`, `models.WalletCustomer`, and the placeholder comments in `models.go`.
 - **Naming:** the package directory is spelled `wallet-persistance-db`, which should be `persistence`. The module path is `wallet-transfer-app/version1`.
 
 ### 7.7 Testing
 
-- `router_test.go` has a skip path for "no database" that can never run: `testdb.Open` never returns `ErrNoDatabase`, because `TEST_DATABASE_URL` has a default. Its comments describe behaviour that no longer exists. In practice, with no database the fake-service handler tests fail too, because `TestMain` exits.
+- With no database, every test in `internal/router` fails, the fake-service handler tests included, because `TestMain` exits. This is deliberate: a missing database is reported, never skipped. An unused skip path, which assumed the database was optional, was removed.
 - There is no direct test of the trigger invariants: inserting a transfer that is not `PENDING`, deleting a transfer, committing `PENDING`, or a `PROCESSED` transfer with a wrong ledger. `FinalStatesCannotChange` covers the state-machine part, and `TestLedger_IsAppendOnlyAfterCommit` covers the ledger guard (0005).
 - There are no repository-level tests and no unit tests of the service against fakes.
 

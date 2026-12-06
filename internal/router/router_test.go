@@ -2,7 +2,6 @@ package router_test
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,28 +20,24 @@ import (
 
 var pool *pgxpool.Pool
 
-// TestMain opens the test database if TEST_DATABASE_URL is set. Without it,
-// pool stays nil: the database tests skip and the fake-service tests still run.
+// TestMain opens the test database (TEST_DATABASE_URL, see internal/config).
+// If it cannot, every test in the package fails, the fake-service tests in
+// handler_test.go included: a missing database is reported, never skipped.
 func TestMain(m *testing.M) {
 	p, err := testdb.Open("router_test")
-	if err != nil && !errors.Is(err, testdb.ErrNoDatabase) {
+	if err != nil {
 		fmt.Println("open test database:", err)
 		os.Exit(1)
 	}
 	pool = p
 	gin.SetMode(gin.TestMode)
 	code := m.Run()
-	if pool != nil {
-		pool.Close()
-	}
+	pool.Close()
 	os.Exit(code)
 }
 
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	if pool == nil {
-		t.Skip(testdb.ErrNoDatabase)
-	}
 	testdb.Reset(t, pool)
 	return router.NewRouter(transaction.NewWalletTransfer(pool))
 }
