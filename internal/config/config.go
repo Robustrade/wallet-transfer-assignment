@@ -1,0 +1,74 @@
+// Package config loads the app's runtime settings.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/joho/godotenv"
+)
+
+// Config is the app's runtime settings. Each one comes from the environment if
+// set there, else from the .env file, else from its default in constants.go.
+type Config struct {
+	DatabaseURL       string        // DATABASE_URL
+	TestDatabaseURL   string        // TEST_DATABASE_URL
+	ServerAddr        string        // SERVER_ADDR
+	ShutdownTimeout   time.Duration // SHUTDOWN_TIMEOUT, e.g. 10s
+	DBMaxConns        int32         // DB_MAX_CONNS
+	DBMinConns        int32         // DB_MIN_CONNS
+	DBMaxConnLifetime time.Duration // DB_MAX_CONN_LIFETIME, e.g. 1h
+}
+
+// Load reads envFile into the environment, without overriding variables that are
+// already set, and returns the settings. A missing envFile is not an error.
+func Load(envFile string) (Config, error) {
+	if err := godotenv.Load(envFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Config{}, fmt.Errorf("load %s: %w", envFile, err)
+	}
+
+	var errs []error
+	str := func(name, def string) string {
+		if v := os.Getenv(name); v != "" {
+			return v
+		}
+		return def
+	}
+	duration := func(name string, def time.Duration) time.Duration {
+		v := os.Getenv(name)
+		if v == "" {
+			return def
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+		return d
+	}
+	int32Of := func(name string, def int32) int32 {
+		v := os.Getenv(name)
+		if v == "" {
+			return def
+		}
+		n, err := strconv.ParseInt(v, 10, 32)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+		return int32(n)
+	}
+
+	cfg := Config{
+		DatabaseURL:       str("DATABASE_URL", defaultDatabaseURL),
+		TestDatabaseURL:   str("TEST_DATABASE_URL", defaultTestDatabaseURL),
+		ServerAddr:        str("SERVER_ADDR", defaultServerAddr),
+		ShutdownTimeout:   duration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
+		DBMaxConns:        int32Of("DB_MAX_CONNS", defaultDBMaxConns),
+		DBMinConns:        int32Of("DB_MIN_CONNS", defaultDBMinConns),
+		DBMaxConnLifetime: duration("DB_MAX_CONN_LIFETIME", defaultDBMaxConnLifetime),
+	}
+	return cfg, errors.Join(errs...)
+}
