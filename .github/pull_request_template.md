@@ -1,45 +1,17 @@
 ## Summary
+<!-- What changed and why? -->
 
-Describe your solution briefly.
+## Design decisions
+- [ ] Database/schema changes described
+- [ ] Idempotency behavior described
+- [ ] Transaction and concurrency behavior described
+- [ ] Failure and retry behavior described
 
-## AI disclosure
+## Verification
+- [ ] `gofmt` completed
+- [ ] `go test ./...` passed
+- [ ] PostgreSQL integration tests passed
+- [ ] Manual API test completed (if applicable)
 
-Detail how you used AI to help with your submission (including the tools you used, how
-you used them and what your prompts were).
-Include these points in detail
-
-1. What tool you used (Cursor, Claude Code, Antigratvity etc.)
-2. How you generally use the tool for your work.
-3. A transcript of your entire session with your AI tool of choice. You can add this to the repo or email it to us with your submission. If for some reason, this is not possible, give us all the prompts that you used with the AI.
-
-## Schema Design
-
-Describe the tables, constraints, and indexes you introduced.
-
-## Idempotency Strategy
-
-Explain how duplicate requests are handled safely.
-
-## Concurrency Strategy
-
-Explain how you prevent race conditions and double spending.
-
-## How to Run
-
-- 
-
-## How to Test
-
-- 
-
-## Tradeoffs / Assumptions
-
-- 
-
-## Checklist
-
-- [ ] Tests pass
-- [ ] Lint passes
-- [ ] Format check passes
-- [ ] README or notes updated
-- [ ] PR description explains schema, idempotency, and concurrency
+## AI usage
+<!-- Name the AI tool, explain how it was used, and link/attach the transcript or prompts. -->
