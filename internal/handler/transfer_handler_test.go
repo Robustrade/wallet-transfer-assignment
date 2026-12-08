@@ -96,6 +96,41 @@ func TestCreateTransfer_MapsServiceOutcomeToHTTP(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 			wantCalled: false,
 		},
+		{
+			name:       "trailing whitespace after the object is accepted",
+			body:       validBody + " \n\t ",
+			result:     service.Result{StatusCode: http.StatusCreated, Body: []byte(`{"status":"PROCESSED"}`)},
+			wantStatus: http.StatusCreated,
+			wantCalled: true,
+		},
+		{
+			name:       "second JSON value after a valid transfer returns 400 without calling the service",
+			body:       validBody + validBody,
+			result:     service.Result{StatusCode: http.StatusCreated, Body: []byte(`{"status":"PROCESSED"}`)},
+			wantStatus: http.StatusBadRequest,
+			wantCalled: false,
+		},
+		{
+			name:       "trailing scalar after a valid transfer returns 400 without calling the service",
+			body:       validBody + ` 42`,
+			result:     service.Result{StatusCode: http.StatusCreated, Body: []byte(`{"status":"PROCESSED"}`)},
+			wantStatus: http.StatusBadRequest,
+			wantCalled: false,
+		},
+		{
+			name:       "trailing garbage after a valid transfer returns 400 without calling the service",
+			body:       validBody + ` xyz`,
+			result:     service.Result{StatusCode: http.StatusCreated, Body: []byte(`{"status":"PROCESSED"}`)},
+			wantStatus: http.StatusBadRequest,
+			wantCalled: false,
+		},
+		{
+			name:       "oversized trailing data after a valid transfer returns 400 without calling the service",
+			body:       validBody + strings.Repeat(" ", maxBodyBytes),
+			result:     service.Result{StatusCode: http.StatusCreated, Body: []byte(`{"status":"PROCESSED"}`)},
+			wantStatus: http.StatusBadRequest,
+			wantCalled: false,
+		},
 	}
 
 	for _, tt := range tests {

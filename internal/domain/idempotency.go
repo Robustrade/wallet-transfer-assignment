@@ -1,17 +1,21 @@
 package domain
 
-import "fmt"
+import (
+	"fmt"
+	"unicode/utf8"
+)
 
 // MaxIdempotencyKeyLength matches idempotency_records.idempotent_key VARCHAR(100).
+// VARCHAR(n) counts characters, so the limit is measured in Unicode code points, not bytes.
 const MaxIdempotencyKeyLength = 100
 
 // ValidateIdempotencyKey returns an error wrapping ErrInvalidInput when key is empty
-// or longer than MaxIdempotencyKeyLength.
+// or longer than MaxIdempotencyKeyLength code points.
 func ValidateIdempotencyKey(key string) error {
 	if key == "" {
 		return fmt.Errorf("%w: idempotencyKey is required", ErrInvalidInput)
 	}
-	if len(key) > MaxIdempotencyKeyLength {
+	if utf8.RuneCountInString(key) > MaxIdempotencyKeyLength {
 		return fmt.Errorf("%w: idempotencyKey must be at most %d characters", ErrInvalidInput, MaxIdempotencyKeyLength)
 	}
 	return nil

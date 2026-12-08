@@ -33,7 +33,23 @@ func Open(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("connect to test database: %v", err)
 	}
+	// go test runs packages in parallel, and each package's tests share these tables.
+	// Hold a session-level advisory lock from here until the test ends, so no other test
+	// binary can create the schema, truncate, or read/write rows at the same time.
+	// Cleanups run last-in first-out: the connection is released before pool.Close,
+	// which waits for acquired connections to return.
 	t.Cleanup(pool.Close)
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatalf("acquire lock connection: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, testDBLockKey)
+		conn.Release()
+	})
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, testDBLockKey); err != nil {
+		t.Fatalf("lock test database: %v", err)
+	}
 
 	ensureSchema(t, pool)
 	if _, err := pool.Exec(ctx, `TRUNCATE ledger_entries, transfers, idempotency_records, wallets RESTART IDENTITY CASCADE`); err != nil {
@@ -41,6 +57,9 @@ func Open(t *testing.T) *pgxpool.Pool {
 	}
 	return pool
 }
+
+// testDBLockKey is the advisory lock that serializes integration tests on one server.
+const testDBLockKey int64 = 727274001
 
 // ensureSchema applies migrations/001_init.sql when the wallets table does not exist.
 func ensureSchema(t *testing.T, pool *pgxpool.Pool) {

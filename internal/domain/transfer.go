@@ -3,9 +3,11 @@ package domain
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 )
 
 // MaxWalletIDLength matches wallets.wallet_id VARCHAR(64).
+// VARCHAR(n) counts characters, so the limit is measured in Unicode code points, not bytes.
 const MaxWalletIDLength = 64
 
 // TransferStatus is the state of a transfer. Allowed moves: PENDING -> PROCESSED, PENDING -> FAILED.
@@ -38,7 +40,7 @@ func NewTransfer(fromWalletID, toWalletID string, amount int64) (*Transfer, erro
 	switch {
 	case fromWalletID == "" || toWalletID == "":
 		return nil, fmt.Errorf("%w: fromWalletId and toWalletId are required", ErrInvalidInput)
-	case len(fromWalletID) > MaxWalletIDLength || len(toWalletID) > MaxWalletIDLength:
+	case utf8.RuneCountInString(fromWalletID) > MaxWalletIDLength || utf8.RuneCountInString(toWalletID) > MaxWalletIDLength:
 		return nil, fmt.Errorf("%w: wallet IDs must be at most %d characters", ErrInvalidInput, MaxWalletIDLength)
 	case amount <= 0:
 		return nil, fmt.Errorf("%w: amount must be positive", ErrInvalidInput)

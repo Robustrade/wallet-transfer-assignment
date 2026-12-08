@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 
@@ -18,6 +19,10 @@ func TestValidateIdempotencyKey(t *testing.T) {
 		{"accepts a key at the length limit", strings.Repeat("k", domain.MaxIdempotencyKeyLength), false},
 		{"rejects an empty key", "", true},
 		{"rejects a key over the length limit", strings.Repeat("k", domain.MaxIdempotencyKeyLength+1), true},
+		// The limit counts characters, not bytes: 'é' is 2 bytes in UTF-8.
+		{"accepts 100 multibyte characters (200 bytes)", strings.Repeat("é", domain.MaxIdempotencyKeyLength), false},
+		{"rejects 101 multibyte characters", strings.Repeat("é", domain.MaxIdempotencyKeyLength+1), true},
+		{"accepts 100 four-byte characters", strings.Repeat("😀", domain.MaxIdempotencyKeyLength), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,6 +50,8 @@ func TestNewTransfer(t *testing.T) {
 		{"empty source", "", "w2", 100, true},
 		{"empty destination", "w1", "", 100, true},
 		{"source too long", long, "w2", 100, true},
+		{"64 multibyte characters (128 bytes) is accepted", strings.Repeat("é", domain.MaxWalletIDLength), "w2", 100, false},
+		{"65 multibyte characters is rejected", strings.Repeat("é", domain.MaxWalletIDLength+1), "w2", 100, true},
 		{"zero amount", "w1", "w2", 0, true},
 		{"negative amount", "w1", "w2", -5, true},
 		{"self transfer", "w1", "w1", 100, true},
@@ -133,6 +140,25 @@ func TestWallet_DebitAndCredit(t *testing.T) {
 	}
 	if err := w.Credit(25); err != nil || w.Balance != 25 {
 		t.Fatalf("Credit(25): err=%v balance=%d, want nil and 25", err, w.Balance)
+	}
+}
+
+func TestWallet_CreditRejectsOverflow(t *testing.T) {
+	w := &domain.Wallet{ID: "w1", Balance: math.MaxInt64}
+	err := w.Credit(1)
+	if !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("Credit(1) err = %v, want ErrInvalidInput", err)
+	}
+	if w.Balance != math.MaxInt64 {
+		t.Fatalf("balance = %d after rejected credit, want unchanged %d", w.Balance, int64(math.MaxInt64))
+	}
+
+	w = &domain.Wallet{ID: "w1", Balance: math.MaxInt64 - 5}
+	if err := w.Credit(5); err != nil || w.Balance != math.MaxInt64 {
+		t.Fatalf("Credit(5) at limit: err=%v balance=%d, want nil and %d", err, w.Balance, int64(math.MaxInt64))
+	}
+	if err := w.Credit(1); !errors.Is(err, domain.ErrInvalidInput) {
+		t.Fatalf("Credit(1) past limit err = %v, want ErrInvalidInput", err)
 	}
 }
 

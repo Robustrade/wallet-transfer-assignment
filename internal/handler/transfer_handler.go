@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 
@@ -52,6 +53,13 @@ func (h *TransferHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	var req createTransferRequest
 	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "malformed JSON body")
+		return
+	}
+	// The body must hold exactly one JSON value. A second decode has to hit EOF;
+	// anything else (another value, garbage, or data past the size limit) is rejected
+	// before the service can move money.
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "malformed JSON body")
 		return
 	}
