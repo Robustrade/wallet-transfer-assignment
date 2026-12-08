@@ -37,15 +37,13 @@ func SetupHandlers(DB *pgxpool.Pool) handlers.RouterMap {
 func BootStrap(DB *pgxpool.Pool) *fiber.App {
 	app := NewFiberApp()
 	middlewares.SetupMiddlewares(app)
-	v1 := app.Group("/api/v1/")
 	app.Hooks().OnPostShutdown(func(error) error {
 		DB.Close()
 		return nil
 	})
 	rMap := SetupHandlers(DB)
 	for path, apiFunction := range rMap {
-		apigroup := v1.Group(path)
-		apiFunction.RegisterRoutes(apigroup)
+		apiFunction.RegisterRoutes(app.Group(path))
 	}
 	return app
 }

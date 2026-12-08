@@ -108,7 +108,7 @@ func doTransfer(t *testing.T, fromWalletBal, toWalletBal, amount int64, idempote
 	t.Helper()
 	fromWallet := CreateWallet(t, fromWalletBal)
 	toWallet := CreateWallet(t, toWalletBal)
-	resp, raw := do(t, http.MethodPost, "/api/v1/transfer/do", domain.TransferReq{
+	resp, raw := do(t, http.MethodPost, "/api/v1/transfer/", domain.TransferReq{
 		IdempotencyKey: idempotencyKey,
 		FromWalletID:   fromWallet.ID,
 		ToWalletID:     toWallet.ID,
