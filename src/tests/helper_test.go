@@ -1,3 +1,5 @@
+//go:build integration
+
 package assignment_test
 
 import (

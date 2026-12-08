@@ -1,6 +1,6 @@
 [tasks]
 
-postgres = "docker run --name walletdb -p 5432:5432 -e POSTGRES_USER=root -e POSTGRES_PASSWORD=secret -d postgres:18.3-alpine || docker start walletdb"
+postgres = "docker run --name walletdb -p 5432:5432 -e POSTGRES_USER=root -e POSTGRES_PASSWORD=secret -e POSTGRES_DB=wtx -d postgres:18.3-alpine || docker start walletdb"
 
 reset-postgres = "docker rm walletdb"
 

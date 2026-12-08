@@ -3,4 +3,4 @@
 CREATE INDEX CONCURRENTLY idempotency_key_transfers ON transfers(idempotency_key);
 
 -- +goose Down
--- index is deleted if table is dropped
+DROP INDEX IF EXISTS idempotency_key_transfers;
