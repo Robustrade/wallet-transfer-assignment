@@ -26,6 +26,43 @@ This repository is a reusable coding assignment template for evaluating backend 
 - The `copilot-instructions.md` file included here provides repository-specific review guidance once Copilot review is enabled.
 - The CI workflow is language-agnostic by default and expects you to set the `LINT_CMD`, `FORMAT_CHECK_CMD`, and `TEST_CMD` repository variables or replace the commands directly.
 
+## Running locally
+
+### With Docker (recommended)
+
+```bash
+docker compose up --build     # starts PostgreSQL 16 and the service on :8080
+docker compose down -v        # stop and delete the database volume
+```
+
+- The service listens on `http://localhost:8080`. PostgreSQL listens on `localhost:5432` (user `wallet`, password `wallet`, database `wallet`).
+- `migrations/001_init.sql` is applied only when the database volume is first created. After changing the schema, run `docker compose down -v` and start again.
+
+### Without Docker
+
+Requires Go 1.22+ and a running PostgreSQL.
+
+```bash
+psql "postgres://wallet:wallet@localhost:5432/wallet" -f migrations/001_init.sql
+export DATABASE_URL="postgres://wallet:wallet@localhost:5432/wallet?sslmode=disable"
+go run ./cmd/server           # set ADDR to change the listen address (default :8080)
+```
+
+### Seed wallets
+
+There is no seed data. Create wallets before making transfers:
+
+```bash
+docker compose exec db psql -U wallet -d wallet -c \
+  "INSERT INTO wallets (wallet_id, balance) VALUES ('w1', 1000), ('w2', 0);"
+```
+
+### Tests
+
+```bash
+go test ./...
+```
+
 ## How to Submit Assignment
 
 1. **Fork this repository** to your own GitHub account.
