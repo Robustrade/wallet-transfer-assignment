@@ -15,7 +15,7 @@ func NewTransferHandler(t usecase.TransferService) *TransferHandler {
 }
 
 func (h *TransferHandler) RegisterRoutes(router fiber.Router) {
-	router.Post("/do", h.Transfer)
+	router.Post("/", h.Transfer)
 }
 
 func (h *TransferHandler) Transfer(c fiber.Ctx) error {
@@ -25,8 +25,8 @@ func (h *TransferHandler) Transfer(c fiber.Ctx) error {
 		return c.Status(fiber.StatusUnprocessableEntity).JSON(map[string]string{"msg": "JSON validation error"})
 	}
 
-	if len(req.IdempotencyKey) > 100 {
-		return c.Status(fiber.StatusUnprocessableEntity).JSON(map[string]string{"msg": "IdempotencyKey too large."})
+	if len(req.IdempotencyKey) == 0 || len(req.IdempotencyKey) > 100 {
+		return c.Status(fiber.StatusUnprocessableEntity).JSON(map[string]string{"msg": "idempotencyKey must be between 1 and 100 characters."})
 	}
 
 	if req.FromWalletID == req.ToWalletID {
