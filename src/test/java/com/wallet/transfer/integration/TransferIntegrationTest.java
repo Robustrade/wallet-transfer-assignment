@@ -15,12 +15,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -28,16 +24,17 @@ import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Integration tests using a disposable Testcontainers PostgreSQL instance.
- * Falls back to docker-compose PostgreSQL if Testcontainers is unavailable.
+ * Integration tests against a real PostgreSQL instance.
+ * Requires: docker compose up -d --wait
+ *
+ * Note: Testcontainers is included as a dependency and would be preferred for
+ * fully isolated tests. However, docker-java 3.4.x has an API version
+ * incompatibility with Docker Desktop 29.x (minimum API 1.40 vs client 1.32).
+ * Using docker-compose PostgreSQL as a pragmatic alternative until the
+ * Testcontainers/docker-java ecosystem catches up.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers(disabledWithoutDocker = true)
 class TransferIntegrationTest {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
     @Autowired
     TestRestTemplate restTemplate;
@@ -237,6 +234,9 @@ class TransferIntegrationTest {
         restTemplate.postForEntity("/transfers",
                 new TransferRequest("l3", "wallet_1", "wallet_3", 50), TransferResponse.class);
 
+        // 3 successful transfers → 6 ledger entries (2 per transfer)
+        assertThat(ledgerEntryRepository.count()).isEqualTo(6);
+
         // Sum of all credits must equal sum of all debits
         Long ledgerBalance = ledgerEntryRepository.calculateLedgerBalance();
         assertThat(ledgerBalance).isEqualTo(0L);
@@ -277,6 +277,9 @@ class TransferIntegrationTest {
         assertThat(successCount).isEqualTo(10);
         assertThat(walletRepository.findById("wallet_1").get().getBalance()).isEqualTo(0);
         assertThat(walletRepository.findById("wallet_2").get().getBalance()).isEqualTo(1500);
+
+        // 10 successful transfers → 20 ledger entries
+        assertThat(ledgerEntryRepository.count()).isEqualTo(20);
 
         Long ledgerBalance = ledgerEntryRepository.calculateLedgerBalance();
         assertThat(ledgerBalance).isEqualTo(0L);
@@ -321,6 +324,9 @@ class TransferIntegrationTest {
         assertThat(failCount).isEqualTo(5);
         assertThat(walletRepository.findById("wallet_1").get().getBalance()).isEqualTo(0);
         assertThat(walletRepository.findById("wallet_2").get().getBalance()).isEqualTo(1500);
+
+        // 10 successful transfers → 20 ledger entries (5 failed have none)
+        assertThat(ledgerEntryRepository.count()).isEqualTo(20);
 
         // Ledger must still balance
         Long ledgerBalance = ledgerEntryRepository.calculateLedgerBalance();
