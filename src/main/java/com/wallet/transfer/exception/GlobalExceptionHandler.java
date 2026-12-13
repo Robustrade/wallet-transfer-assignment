@@ -18,6 +18,12 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse("WALLET_NOT_FOUND", e.getMessage()));
     }
 
+    @ExceptionHandler(TransferNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleTransferNotFound(TransferNotFoundException e) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ErrorResponse("TRANSFER_NOT_FOUND", e.getMessage()));
+    }
+
     @ExceptionHandler(DuplicateTransferException.class)
     public ResponseEntity<ErrorResponse> handleDuplicateTransfer(DuplicateTransferException e) {
         return ResponseEntity.status(HttpStatus.CONFLICT)

@@ -5,6 +5,7 @@ import com.wallet.transfer.dto.TransferRequest;
 import com.wallet.transfer.dto.TransferResponse;
 import com.wallet.transfer.dto.WalletBalanceResponse;
 import com.wallet.transfer.exception.DuplicateTransferException;
+import com.wallet.transfer.exception.TransferNotFoundException;
 import com.wallet.transfer.exception.WalletNotFoundException;
 import com.wallet.transfer.repository.LedgerEntryRepository;
 import com.wallet.transfer.repository.TransferRepository;
@@ -86,6 +87,16 @@ public class TransferService {
             return toResponse(transfer);
         }
 
+        // Overflow check: reject if crediting would overflow destination balance
+        if (!toWallet.canAccept(request.amount())) {
+            transfer.setStatus(TransferStatus.FAILED);
+            transfer.setFailureReason("Transfer would overflow destination wallet " + toWallet.getId());
+            transferRepository.save(transfer);
+            log.info("Transfer failed: destination overflow. key={}, walletId={}, balance={}, amount={}",
+                    request.idempotencyKey(), toWallet.getId(), toWallet.getBalance(), request.amount());
+            return toResponse(transfer);
+        }
+
         // Execute the transfer: debit source, credit destination
         fromWallet.debit(request.amount());
         toWallet.credit(request.amount());
@@ -112,7 +123,7 @@ public class TransferService {
     @Transactional(readOnly = true)
     public TransferResponse getTransfer(UUID id) {
         Transfer transfer = transferRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Transfer not found: " + id));
+                .orElseThrow(() -> new TransferNotFoundException("Transfer not found: " + id));
         return toResponse(transfer);
     }
 
