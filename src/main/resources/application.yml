@@ -3,6 +3,9 @@ spring:
     url: jdbc:postgresql://localhost:5433/wallet_transfer
     username: wallet
     password: wallet_dev
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   jpa:
     hibernate:
       ddl-auto: validate

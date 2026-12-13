@@ -21,3 +21,6 @@ target/
 .project
 .classpath
 .factorypath
+
+# Heimdall local state
+.heimdall/
