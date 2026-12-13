@@ -393,21 +393,23 @@ class TransferIntegrationTest {
 
         latch.countDown();
 
-        int completed = 0;
+        // All 10 must succeed — wallet_1 has 1000, wallet_2 has 500,
+        // each direction sends 5×50=250, both can fund all outgoing transfers
         for (var future : futures) {
             var response = future.get(30, TimeUnit.SECONDS);
-            if (response.getStatusCode() == HttpStatus.OK || response.getStatusCode() == HttpStatus.UNPROCESSABLE_ENTITY) {
-                completed++;
-            }
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(response.getBody().status()).isEqualTo(TransferStatus.PROCESSED);
         }
 
-        // All 10 threads must complete (no deadlock timeout)
-        assertThat(completed).isEqualTo(10);
+        // 5 transfers A→B (5×50=250 out of wallet_1) + 5 transfers B→A (5×50=250 out of wallet_2)
+        // wallet_1: 1000 - 250 + 250 = 1000
+        // wallet_2: 500 + 250 - 250 = 500
+        assertThat(walletRepository.findById("wallet_1").get().getBalance()).isEqualTo(1000);
+        assertThat(walletRepository.findById("wallet_2").get().getBalance()).isEqualTo(500);
 
-        // Final balances must be consistent: each direction transfers 50 per success
-        long w1 = walletRepository.findById("wallet_1").get().getBalance();
-        long w2 = walletRepository.findById("wallet_2").get().getBalance();
-        assertThat(w1 + w2).isEqualTo(1500); // total preserved
+        // 10 transfers → 10 × 2 = 20 ledger entries
+        assertThat(transferRepository.count()).isEqualTo(10);
+        assertThat(ledgerEntryRepository.count()).isEqualTo(20);
 
         // Ledger must balance
         Long ledgerBalance = ledgerEntryRepository.calculateLedgerBalance();
