@@ -37,7 +37,7 @@ public class LedgerEntry {
 
     @PrePersist
     void onCreate() {
-        createdAt = Instant.now();
+        createdAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public LedgerEntry(String walletId, UUID transferId, EntryType type, long amount) {

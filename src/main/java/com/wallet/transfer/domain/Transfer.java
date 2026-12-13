@@ -46,8 +46,8 @@ public class Transfer {
 
     @PrePersist
     void onCreate() {
-        createdAt = Instant.now();
-        updatedAt = Instant.now();
+        createdAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        updatedAt = createdAt;
         if (status == null) {
             status = TransferStatus.PENDING;
         }
@@ -55,7 +55,7 @@ public class Transfer {
 
     @PreUpdate
     void onUpdate() {
-        updatedAt = Instant.now();
+        updatedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     /**

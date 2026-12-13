@@ -34,7 +34,7 @@ CREATE TABLE ledger_entries (
     transfer_id UUID        NOT NULL REFERENCES transfers(id),
     type        VARCHAR(10) NOT NULL,
     amount      BIGINT      NOT NULL,
-    created_at  TIMESTAMP   NOT NULL DEFAULT NOW(),
+    created_at  TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
 
     CONSTRAINT chk_entry_type           CHECK (type IN ('DEBIT', 'CREDIT')),
     CONSTRAINT chk_entry_amount_positive CHECK (amount > 0),

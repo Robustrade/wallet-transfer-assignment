@@ -33,13 +33,13 @@ public class Wallet {
 
     @PrePersist
     void onCreate() {
-        createdAt = Instant.now();
-        updatedAt = Instant.now();
+        createdAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        updatedAt = createdAt;
     }
 
     @PreUpdate
     void onUpdate() {
-        updatedAt = Instant.now();
+        updatedAt = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
     public boolean hasSufficientFunds(long amount) {
@@ -53,7 +53,14 @@ public class Wallet {
         this.balance -= amount;
     }
 
+    public boolean canAccept(long amount) {
+        return Long.MAX_VALUE - this.balance >= amount;
+    }
+
     public void credit(long amount) {
+        if (!canAccept(amount)) {
+            throw new IllegalStateException("Credit would overflow destination balance");
+        }
         this.balance += amount;
     }
 }
