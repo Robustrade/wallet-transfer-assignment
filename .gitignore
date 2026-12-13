@@ -5,3 +5,22 @@ build/
 .tmp/
 .env
 .env.*
+
+# Java / Maven
+target/
+*.class
+*.jar
+*.war
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# Heimdall local state
+.heimdall/
