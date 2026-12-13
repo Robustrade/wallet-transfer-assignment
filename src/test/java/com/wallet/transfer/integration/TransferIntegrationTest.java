@@ -20,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -367,6 +368,120 @@ class TransferIntegrationTest {
         assertThat(walletRepository.findById("wallet_1").get().getBalance()).isEqualTo(900);
 
         executor.shutdown();
+    }
+
+    @Test
+    void concurrentBidirectionalTransfers_noDeadlock() throws Exception {
+        // A→B and B→A simultaneously — exercises sorted lock ordering
+        int threadCount = 10;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch latch = new CountDownLatch(1);
+        List<Future<ResponseEntity<TransferResponse>>> futures = new ArrayList<>();
+
+        for (int i = 0; i < threadCount; i++) {
+            final int idx = i;
+            final boolean forward = (idx % 2 == 0);
+            String from = forward ? "wallet_1" : "wallet_2";
+            String to = forward ? "wallet_2" : "wallet_1";
+            futures.add(executor.submit(() -> {
+                latch.await();
+                return restTemplate.postForEntity("/transfers",
+                        new TransferRequest("bidir-" + idx, from, to, 50),
+                        TransferResponse.class);
+            }));
+        }
+
+        latch.countDown();
+
+        int completed = 0;
+        for (var future : futures) {
+            var response = future.get(30, TimeUnit.SECONDS);
+            if (response.getStatusCode() == HttpStatus.OK || response.getStatusCode() == HttpStatus.UNPROCESSABLE_ENTITY) {
+                completed++;
+            }
+        }
+
+        // All 10 threads must complete (no deadlock timeout)
+        assertThat(completed).isEqualTo(10);
+
+        // Final balances must be consistent: each direction transfers 50 per success
+        long w1 = walletRepository.findById("wallet_1").get().getBalance();
+        long w2 = walletRepository.findById("wallet_2").get().getBalance();
+        assertThat(w1 + w2).isEqualTo(1500); // total preserved
+
+        // Ledger must balance
+        Long ledgerBalance = ledgerEntryRepository.calculateLedgerBalance();
+        assertThat(ledgerBalance).isEqualTo(0L);
+
+        executor.shutdown();
+    }
+
+    // ---- Overflow Tests ----
+
+    @Test
+    void destinationOverflow_returnsFailed() {
+        // Set wallet_2 balance near Long.MAX_VALUE
+        var wallet2 = walletRepository.findById("wallet_2").get();
+        wallet2.setBalance(Long.MAX_VALUE - 50);
+        walletRepository.save(wallet2);
+
+        var request = new TransferRequest("key-overflow", "wallet_1", "wallet_2", 100);
+        var response = restTemplate.postForEntity("/transfers", request, TransferResponse.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(response.getBody().status()).isEqualTo(TransferStatus.FAILED);
+        assertThat(response.getBody().failureReason()).contains("overflow");
+
+        // Balances unchanged, no ledger entries
+        assertThat(walletRepository.findById("wallet_1").get().getBalance()).isEqualTo(1000);
+        assertThat(walletRepository.findById("wallet_2").get().getBalance()).isEqualTo(Long.MAX_VALUE - 50);
+        assertThat(ledgerEntryRepository.count()).isEqualTo(0);
+    }
+
+    @Test
+    void creditExactlyToMaxValue_succeeds() {
+        var wallet2 = walletRepository.findById("wallet_2").get();
+        wallet2.setBalance(Long.MAX_VALUE - 100);
+        walletRepository.save(wallet2);
+
+        var request = new TransferRequest("key-exact-max", "wallet_1", "wallet_2", 100);
+        var response = restTemplate.postForEntity("/transfers", request, TransferResponse.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody().status()).isEqualTo(TransferStatus.PROCESSED);
+        assertThat(walletRepository.findById("wallet_2").get().getBalance()).isEqualTo(Long.MAX_VALUE);
+    }
+
+    @Test
+    void overflowReplay_returnsSameFailure() {
+        var wallet2 = walletRepository.findById("wallet_2").get();
+        wallet2.setBalance(Long.MAX_VALUE - 50);
+        walletRepository.save(wallet2);
+
+        var request = new TransferRequest("key-overflow-replay", "wallet_1", "wallet_2", 100);
+        var first = restTemplate.postForEntity("/transfers", request, TransferResponse.class);
+
+        // Change destination balance — replay should still return original FAILED
+        wallet2 = walletRepository.findById("wallet_2").get();
+        wallet2.setBalance(0);
+        walletRepository.save(wallet2);
+
+        var second = restTemplate.postForEntity("/transfers", request, TransferResponse.class);
+
+        assertThat(first.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(second.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(first.getBody().id()).isEqualTo(second.getBody().id());
+    }
+
+    @Test
+    void floatingPointAmount_returns400() {
+        // Jackson with ACCEPT_FLOAT_AS_INT disabled should reject 100.9
+        var response = restTemplate.postForEntity("/transfers",
+                Map.of("idempotencyKey", "key-float", "fromWalletId", "wallet_1",
+                        "toWalletId", "wallet_2", "amount", 100.9),
+                ErrorResponse.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
     }
 
     // ---- Optional: Wallet Balance & Transfer Lookup ----
